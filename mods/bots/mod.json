@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Bots",
+  "palette": [
+    { "title": "Bots：打开或收起面板", "command": "layout.toggle", "args": { "id": "bots-panel" }, "words": "bot team 团队 调度 atlas 看板" },
+    { "title": "Bots：在标签页里打开", "command": "tab.new", "args": { "mod": "bots", "props": { "full": true }, "name": "Bots" }, "words": "bot team 团队 看板 聊天" },
+    { "title": "Bots：和 Atlas 聊天", "command": "bots.atlas", "words": "bot 调度员 派活 chat" },
+    { "title": "Bots：看板", "command": "bots.board", "words": "bot 需求 卡片 kanban" },
+    { "title": "Bots：任务", "command": "bots.tasks", "words": "bot 待处理 ticket" },
+    { "title": "Bots：团队", "command": "bots.team", "words": "bot 小队 设置 记忆" }
+  ]
+}

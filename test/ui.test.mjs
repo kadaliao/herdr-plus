@@ -1,0 +1,310 @@
+/**
+ * 界面的测试：在 Node 里加载 mod 本身（main.js 和各个视图），"herdr" 和 gpui 换成 test/stubs 里的假模块，
+ * 引擎是真的（配一个假的 hc）。测试按 id 找到按钮来点、往输入框里填字，再看引擎的状态和界面上的文字。
+ * 它查不出写错的 gpui 方法名——那由 `herdr-app check mods/bots` 负责。
+ * 运行：node --import ./test/stubs/register.mjs --test test/
+ */
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { find, text } from './stubs/element.mjs';
+import { world } from './stubs/herdr.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ENGINE = path.join(ROOT, 'mods/bots/engine');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-'));
+const HOME = path.join(tmp, 'data');
+const CALLS = path.join(tmp, 'hc-calls.jsonl');
+const PROJECT = path.join(tmp, 'orbit-app');
+
+fs.mkdirSync(PROJECT, { recursive: true });
+fs.writeFileSync(path.join(tmp, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+fs.writeFileSync(path.join(tmp, 'hc'), `#!/bin/sh
+calls=${JSON.stringify(CALLS)}
+n=$(grep -c '"run"' "$calls" 2>/dev/null || true)
+printf '%s\\n' "$(printf '%s\\037' "$@")" >> "$calls.raw"
+case "$1" in
+  run) echo '["run"]' >> "$calls"; echo "{\\"address\\":\\"t$((n + 1))\\"}" ;;
+  ls) echo '{"terminals":[]}' ; exit 1 ;;
+  *) echo '{}' ;;
+esac
+`, { mode: 0o755 });
+Object.assign(process.env, { HB_HOME: HOME, HB_HC: path.join(tmp, 'hc'), HB_CLAUDE: path.join(tmp, 'claude'), HB_SYNC_FLUSH: '1', HB_NODE: process.execPath });
+delete process.env.HB_SESSION;
+
+world.appHome = ROOT;
+world.home = tmp;
+world.spaces = [{ id: 'sp1', name: 'orbit-app', folder: PROJECT, active: true, machine: null }];
+world.layout = { id: 'root', children: [{ id: 'bots-panel', hidden: false }] };
+
+// ---- 假的 cx 和等待 ----
+const failures = [];
+let inFlight = 0;
+const cx = {
+  spawn(fn) {
+    inFlight += 1;
+    const job = Promise.resolve().then(() => fn(cx)).catch((error) => { failures.push(error); }).finally(() => { inFlight -= 1; });
+    return job;
+  },
+  notify() {},
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
+  timer: { every() {} },
+  stop_propagation() {},
+};
+/** 等界面安静下来：除了两个一直挂着的循环（等文件变化、等命令），没有别的活在跑。 */
+async function settle(parked) {
+  for (let quiet = 0; quiet < 4;) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    quiet = inFlight <= parked ? quiet + 1 : 0;
+  }
+  assert.deepEqual(failures.map((e) => String(e.stack ?? e)), []);
+}
+
+// ---- 扮演 bot 的那一边 ----
+function hb(args, { session, input } = {}) {
+  const env = { ...process.env };
+  if (session) env.HB_SESSION = session;
+  const r = spawnSync(process.execPath, [path.join(ENGINE, 'cli.mjs'), ...args], { encoding: 'utf8', env, input: input ?? '' });
+  assert.equal(r.status, 0, `hb ${args.join(' ')}: ${r.stderr}${r.stdout}`);
+  return r.stdout;
+}
+const state = () => JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8'));
+const hook = (session, event, payload) => hb(['hook', event], { session, input: JSON.stringify(payload) });
+const receive = (session) => hook(session, 'prompt', { session_id: `claude-${session}`, prompt: state().sessions[session].outbox.filter((i) => !i.deliveredAt).map((i) => i.text).join('\n') });
+const finish = (session, reply) => hook(session, 'stop', { last_assistant_message: reply });
+
+let v;
+// 面板一直挂着的三个循环：等文件变化、等命令、等按钮转来的命令。
+let PARKED = 3;
+const draw = (width = 420) => {
+  const first = v.render();
+  first.handlers.on_size_change?.({ width, height: 900 }, cx);
+  return v.render();
+};
+async function click(id, width) {
+  const node = find(draw(width), id);
+  assert.ok(node, `界面上没有 ${id}`);
+  assert.ok(node.handlers.on_click, `${id} 点不了`);
+  node.handlers.on_click({}, cx);
+  await settle(PARKED);
+}
+async function reload() { await v.reload(cx); await settle(PARKED); }
+const shows = (pattern, width) => assert.match(text(draw(width)), pattern);
+
+before(async () => {
+  const { default: Bots } = await import('../mods/bots/main.js');
+  v = new Bots();
+  v.init({}, cx);
+  await settle(PARKED);
+});
+
+test('空白状态：四个视图都画得出来', async () => {
+  assert.equal(v.snap.ok, true);
+  for (const tab of ['chat', 'board', 'tasks', 'team']) {
+    await click(`bots-tab-${tab}`);
+    for (const width of [360, 420, 900, 1300]) draw(width);
+  }
+  await click('bots-tab-team');
+  shows(/研发小队[\s\S]*Builder 开发[\s\S]*Tester 测试[\s\S]*Review 审查[\s\S]*内容工作室[\s\S]*Quill 主编[\s\S]*Scout 研究员[\s\S]*Pixel 设计/);
+  assert.equal(v.snap.teams.length, 2);
+  assert.equal(v.snap.bots.length, 7);
+});
+
+test('发消息给调度员，它派活，队友提问，在界面上回答', async () => {
+  // 上一个测试把面板拉宽过：宽的时候会自动选中调度员。窄面板里先回到列表再点进去。
+  await click('bots-tab-chat');
+  assert.equal(v.bot, 'atlas');
+  await click('chat-back');
+  assert.equal(v.bot, null);
+  shows(/调度员[\s\S]*研发小队[\s\S]*内容工作室/);
+  await click('bot-atlas');
+  assert.equal(v.bot, 'atlas');
+  v.composer.set_value('手机端首页的封面被裁掉了，修一下');
+  v.composer.emit('submit', { shift: false }, cx);
+  await settle(PARKED);
+  let st = state();
+  const atlas = st.homes.atlas['*'];
+  assert.equal(st.sessions[atlas].terminal, 't1');
+  assert.equal(st.sessions[atlas].cwd, PROJECT);
+  assert.equal(v.composer.value(), '');
+  shows(/手机端首页的封面被裁掉了，修一下[\s\S]*排队中/);
+
+  // Shift+Enter 只换行，不发送。
+  v.composer.set_value('第一行');
+  v.composer.emit('submit', { shift: true }, cx);
+  await settle(PARKED);
+  assert.equal(v.composer.value(), '第一行\n');
+  v.composer.set_value('');
+
+  receive(atlas);
+  hb(['assign', 'builder', '--title', '修复手机端封面裁切', '--need', '手机端封面完整显示'], { session: atlas, input: '找到原因并修好，带上测试。' });
+  finish(atlas, 'Builder 在看了。');
+  const builder = state().tickets.t1.session;
+  receive(builder);
+  hb(['assign', 'tester', '--title', '在窄屏上验证封面'], { session: builder, input: '在 375px 下检查封面。' });
+  finish(builder, '已请 Tester 验证。');
+  const tester = state().tickets.t2.session;
+  receive(tester);
+  hb(['ask', '封面在窄屏上有两种处理方式，你想要哪种？', '--option', '保留完整画面', '--option', '铺满首屏'], { session: tester });
+  finish(tester, '等用户确认。');
+  await reload();
+
+  // 引擎说有一件新事要提醒：只提醒一次。
+  assert.deepEqual(world.notices.map((n) => n.title), ['Tester 测试 在问你']);
+  assert.deepEqual(world.notices[0].action, { name: 'layout.show', args: { id: 'bots-panel' } });
+  await reload();
+  assert.equal(world.notices.length, 1);
+
+  shows(/Builder 在看了。[\s\S]*封面在窄屏上有两种处理方式/);
+  for (const width of [360, 900]) draw(width);
+  await click('bots-tab-tasks');
+  shows(/等你回答[\s\S]*Tester 测试 在问你[\s\S]*保留完整画面[\s\S]*铺满首屏/);
+  await click('askcard-a1-o0');
+  st = state();
+  assert.equal(st.asks.a1.answer, '保留完整画面');
+  assert.match(st.sessions[tester].outbox.at(-1).text, /保留完整画面/);
+  assert.equal(v.snap.asks.length, 0);
+});
+
+test('任务详情：补充说明、停止、重新打开；看板：新建卡片、交给调度员、补充、标记完成', async () => {
+  await click('bots-tab-tasks');
+  await click('ticket-t1-0');
+  assert.equal(v.ticket, 't1');
+  shows(/修复手机端封面裁切[\s\S]*交代的内容[\s\S]*找到原因并修好，带上测试。[\s\S]*子任务[\s\S]*在窄屏上验证封面/);
+  for (const width of [360, 900]) draw(width);
+  v.detailInput.set_value('顺便看看平板');
+  v.detailInput.emit('submit', { shift: false }, cx);
+  await settle(PARKED);
+  let st = state();
+  assert.match(st.sessions[st.tickets.t1.session].outbox.at(-1).text, /from=user[\s\S]*顺便看看平板/);
+
+  await click('ticket-stop');
+  assert.equal(state().tickets.t1.ended.outcome, 'stopped');
+  assert.equal(state().tickets.t2.ended.outcome, 'stopped');
+  shows(/已停止/);
+  await click('ticket-retry');
+  assert.equal(state().tickets.t1.ended, null);
+
+  await click('bots-tab-board');
+  shows(/手机端封面完整显示/);
+  await click('board-new');
+  v.cardInput.set_value('给落地页加价格表');
+  v.cardInput.emit('submit', {}, cx);
+  await settle(PARKED);
+  const card = Object.values(state().needs).find((n) => n.title === '给落地页加价格表');
+  assert.ok(card?.todo);
+  for (const width of [420, 900, 1300]) shows(/待办[\s\S]*给落地页加价格表/, width);
+
+  await click(`need-${card.id}`);
+  assert.equal(v.need, card.id);
+  await click('need-start');
+  st = state();
+  const atlas = st.homes.atlas['*'];
+  assert.equal(st.sessions[atlas].ctx.need, card.id);
+  assert.match(st.sessions[atlas].outbox.at(-1).text, /给落地页加价格表/);
+  receive(atlas);
+  hb(['assign', 'quill', '--title', '写价格表文案'], { session: atlas, input: '写三档价格的文案。' });
+  hb(['assign', 'builder', '--title', '实现价格表'], { session: atlas, input: '按文案实现价格表。' });
+  finish(atlas, '两边都安排了。');
+  await reload();
+  assert.equal(state().needs[card.id].tickets.length, 2);
+
+  // 卡片上有两个任务在做：补充说明交给调度员，带着这张卡片。
+  v.detailInput.set_value('价格用人民币');
+  v.detailInput.emit('submit', { shift: false }, cx);
+  await settle(PARKED);
+  st = state();
+  assert.match(st.sessions[atlas].outbox.at(-1).text, /价格用人民币[\s\S]*--need OA-2/);
+  assert.equal(st.sessions[atlas].ctx.need, card.id);
+
+  await click('need-done');
+  assert.equal(state().needs[card.id].closed.outcome, 'done');
+  shows(/已完成/);
+  await click('need-archive');
+  assert.equal(v.need, null);
+  assert.ok(state().needs[card.id].archivedAt);
+});
+
+test('团队：开场白、设置、记忆；聊天：新话题、打开终端', async () => {
+  await click('bots-tab-team');
+  await click('cfg-permission-acceptEdits');
+  await click('cfg-maxWorking-6');
+  assert.equal(state().config.permission, 'acceptEdits');
+  assert.equal(state().config.maxWorking, 6);
+  v.noteInput.set_value('用户喜欢简短的中文汇报');
+  v.noteInput.emit('submit', {}, cx);
+  await settle(PARKED);
+  const note = state().notes.at(-1);
+  assert.equal(note.text, '用户喜欢简短的中文汇报');
+  shows(/团队记忆[\s\S]*用户喜欢简短的中文汇报/);
+  await click(`note-del-${note.id}`);
+  assert.equal(state().notes.length, 0);
+
+  await click('team-kick-content');
+  assert.equal(v.tab, 'chat');
+  assert.equal(v.bot, 'atlas');
+  let st = state();
+  const atlas = st.homes.atlas['*'];
+  assert.equal(st.sessions[atlas].outbox.at(-1).text.includes(v.snap.teams.find((t) => t.id === 'content').kickoff), true);
+
+  // 直接找成员聊天，再开新话题：旧会话结束。
+  await click('bots-tab-team');
+  await click('member-quill');
+  assert.equal(v.bot, 'quill');
+  v.composer.set_value('帮我想三个标题');
+  v.composer.emit('submit', { shift: false }, cx);
+  await settle(PARKED);
+  st = state();
+  const quill = st.homes.quill[Object.values(st.projects)[0].id];
+  assert.ok(st.sessions[quill].terminal);
+  world.runs.length = 0;
+  await click('chat-term');
+  await click('chat-pin');
+  assert.deepEqual(world.runs, [
+    { name: 'terminal.peek', args: { terminal: st.sessions[quill].terminal } },
+    { name: 'terminal.keep', args: { terminal: st.sessions[quill].terminal } },
+  ]);
+  await click('chat-topic');
+  assert.equal(state().sessions[quill].ended.by, 'user');
+});
+
+test('标签栏按钮：显示等你处理的数量，点一下开关面板；命令面板的命令会切换视图', async () => {
+  const { default: Bots } = await import('../mods/bots/main.js');
+  const panelWaiters = new Set(world.waiters);
+  world.props = { part: 'button' };
+  const b = new Bots();
+  b.init({}, cx);
+  PARKED += 2; // 按钮那份拷贝自己也有两个一直挂着的循环
+  await settle(PARKED);
+  world.props = {};
+  assert.equal(b.waiting, 0);
+  assert.match(text(b.render()), /Bots/);
+  world.runs.length = 0;
+  find(b.render(), 'panel-bots').handlers.on_click({}, cx);
+  assert.deepEqual(world.runs, [{ name: 'layout.toggle', args: { id: 'bots-panel' } }]);
+
+  // 面板收着：命令只到按钮。它打开面板，面板一画出来就切到那个视图。
+  world.runs.length = 0;
+  world.layout.children[0].hidden = true;
+  await click('bots-tab-chat');
+  const toButton = world.waiters.findIndex((w) => !panelWaiters.has(w));
+  world.waiters.splice(toButton, 1)[0]('tasks');
+  await settle(PARKED);
+  assert.deepEqual(world.runs, [{ name: 'layout.show', args: { id: 'bots-panel' } }]);
+  assert.equal(v.tab, 'chat');
+  world.layout.children[0].hidden = false;
+  draw();
+  await settle(PARKED);
+  assert.equal(v.tab, 'tasks');
+
+  // 面板开着：面板自己接，按钮不再多事。
+  world.runs.length = 0;
+  world.waiters.splice(0).forEach((resolve) => resolve('board'));
+  await settle(PARKED);
+  assert.equal(v.tab, 'board');
+  assert.deepEqual(world.runs, []);
+});

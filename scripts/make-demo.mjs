@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+/**
+ * 用引擎跑一遍示例场景（不启动真实终端），生成 mods/bots/demo.js。
+ * `herdr-app check` 检查 mod 时用这份数据把所有视图画一遍。
+ *
+ *   node scripts/make-demo.mjs                 只更新 demo.js
+ *   node scripts/make-demo.mjs --keep <目录>   另外把示例数据留在这个目录（截图、试界面用；
+ *                                              目录里的 frozen 文件让引擎不去和真实终端对账）
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ENGINE = path.join(ROOT, 'mods/bots/engine');
+const keepAt = process.argv.indexOf('--keep');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-demo-'));
+const HOME = keepAt > 0 ? path.resolve(process.argv[keepAt + 1]) : path.join(tmp, 'data');
+const PROJECT = '/Users/demo/orbit-app';
+fs.rmSync(HOME, { recursive: true, force: true });
+fs.mkdirSync(HOME, { recursive: true });
+
+const counter = path.join(tmp, 'n');
+const fakeHc = path.join(tmp, 'hc');
+fs.writeFileSync(counter, '10');
+fs.writeFileSync(fakeHc, `#!/bin/sh
+case "$1" in
+  run) n=$(($(cat ${JSON.stringify(counter)}) + 1)); echo "$n" > ${JSON.stringify(counter)}; echo "{\\"address\\":\\"t$n\\"}" ;;
+  *) echo '{}' ;;
+esac
+`, { mode: 0o755 });
+const fakeClaude = path.join(tmp, 'claude');
+fs.writeFileSync(fakeClaude, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+function hb(args, { session, input } = {}) {
+  const env = { ...process.env, HB_HOME: HOME, HB_HC: fakeHc, HB_CLAUDE: fakeClaude, HB_SYNC_FLUSH: '1' };
+  delete env.HB_SESSION;
+  if (session) env.HB_SESSION = session;
+  const r = spawnSync(process.execPath, [path.join(ENGINE, 'cli.mjs'), ...args], { encoding: 'utf8', env, input: input ?? '' });
+  if (r.status !== 0 && !args.includes('--json')) throw new Error(`hb ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout;
+}
+const state = () => JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8'));
+const hook = (session, event, payload) => hb(['hook', event], { session, input: JSON.stringify(payload) });
+const prompt = (session) => hook(session, 'prompt', { session_id: `demo-${session}`, prompt: state().sessions[session].outbox.filter((i) => !i.deliveredAt).map((i) => i.text).join('\n') });
+const stop = (session, text) => hook(session, 'stop', { last_assistant_message: text });
+const sessionOf = (ticket) => state().tickets[ticket].session;
+const tool = (session, tool_name, tool_input) => hook(session, 'tool', { tool_name, tool_input });
+
+// 1. 修封面：Atlas → Builder → Tester（在问用户）+ Review（已完成）
+const atlas = JSON.parse(hb(['send', 'atlas', '--cwd', PROJECT, '--space', 'orbit-app', '--json', '--', '手机端首页的封面被裁掉了，修一下'])).session;
+prompt(atlas);
+hb(['assign', 'builder', '--title', '修复手机端封面裁切', '--need', '手机端封面完整显示'], { session: atlas, input: '手机端首页封面在窄屏上被裁掉，找到原因并修好，带上测试。' });
+stop(atlas, 'Builder 在看了，修好后它会直接告诉你。');
+const builder = sessionOf('t1');
+prompt(builder);
+hb(['assign', 'tester', '--title', '在窄屏上验证封面'], { session: builder, input: '改动在 cover.css。请在 375px 和 414px 宽度下检查首页封面是否完整。' });
+hb(['assign', 'review', '--title', '审查 cover.css 的改动'], { session: builder, input: '审查 cover.css 里 object-fit 的改动。' });
+stop(builder, '已经改了 cover.css，请 Tester 和 Review 检查，等他们的结果。');
+const tester = sessionOf('t2');
+prompt(tester);
+hb(['ask', '封面在窄屏上有两种处理方式，你想要哪种？', '--option', '保留完整画面', '--option', '铺满首屏'], { session: tester });
+stop(tester, '等用户确认裁切方式后继续验证。');
+const review = sessionOf('t3');
+prompt(review);
+stop(review, '**批准。** `cover.css:42` 的 `object-fit: contain` 改动没有引入正确性或安全问题。');
+
+// 2. 发布说明：Atlas → Quill → Scout（正在工作）
+hb(['send', 'atlas', '--cwd', PROJECT, '--space', 'orbit-app', '--json', '--', '给 1.0 写一篇发布说明，先看看大家最近在讨论什么']);
+prompt(atlas);
+hb(['assign', 'quill', '--title', '写 1.0 发布说明', '--need', '1.0 发布说明'], { session: atlas, input: '为 Orbit 1.0 写一篇发布说明。先让 Scout 看看用户最近在讨论什么，再定角度。' });
+stop(atlas, '交给内容工作室了，Quill 会带着 Scout 的调研来写。');
+const quill = sessionOf('t4');
+prompt(quill);
+hb(['assign', 'scout', '--title', '调研用户最近的讨论'], { session: quill, input: '找出过去 30 天用户对 Orbit 讨论最多的三个话题，附链接。' });
+stop(quill, '已请 Scout 调研，等资料。');
+const scout = sessionOf('t5');
+prompt(scout);
+tool(scout, 'WebSearch', { query: 'Orbit app 用户反馈 最近 30 天' });
+tool(scout, 'Bash', { command: 'python3 summarize.py threads.json' });
+
+// 3. 一张待办卡片
+hb(['need', 'new', '--cwd', PROJECT, '--space', 'orbit-app', '--title', '给落地页加价格表', '--json']);
+
+// 4. 一个已完成的需求，带交付文件
+hb(['send', 'atlas', '--cwd', PROJECT, '--space', 'orbit-app', '--json', '--', '整理三家竞品的定价对比']);
+prompt(atlas);
+hb(['assign', 'quill', '--title', '竞品定价对比', '--need', '三家竞品的定价对比'], { session: atlas, input: '整理三家主要竞品的定价，做成一页对比。' });
+stop(atlas, 'Quill 在整理了。');
+const quill2 = sessionOf('t6');
+prompt(quill2);
+const st0 = state();
+st0.sessions[quill2].presented = [{ path: `${PROJECT}/docs/pricing-comparison.md`, name: 'pricing-comparison.md', note: '一页对比' }];
+fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify(st0));
+stop(quill2, '三家竞品的定价对比整理好了：\n\n- **Aster**：免费版 + 每席 $8/月\n- **Nimbus**：只有团队版，$12/月起\n- **Lumen**：按用量计费\n\n我们的定价落在中间，详细对比见文件。');
+
+// 5. 记忆
+hb(['note', '--scope', 'team', '--json', '--', '用户喜欢简短的中文汇报，先说结论']);
+hb(['note', '--scope', 'squad', '--bot', 'builder', '--json', '--', 'orbit-app 的测试用 pnpm test 跑']);
+
+const snap = JSON.parse(hb(['snapshot', '--chat', 'atlas']));
+snap.data = '~/.config/herdr-app/.bots';
+const out = path.join(ROOT, 'mods/bots/demo.js');
+fs.writeFileSync(out, `// 示例数据：由 scripts/make-demo.mjs 生成，只在 \`herdr-app check\` 检查这个 mod 时使用。\nexport const DEMO = ${JSON.stringify(snap, null, 1)};\n`);
+console.log(`wrote ${path.relative(ROOT, out)}: ${snap.needs.length} needs, ${snap.tickets.length} tickets, ${snap.asks.length} asks, ${snap.chat.messages.length} messages`);
+if (keepAt > 0) {
+  fs.writeFileSync(path.join(HOME, 'frozen'), '示例数据：有这个文件时引擎不和真实终端对账。删掉它恢复正常。\n');
+  console.log(`kept demo data in ${HOME}`);
+}

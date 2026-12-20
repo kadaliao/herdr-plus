@@ -1,0 +1,16 @@
+#!/bin/sh
+# hb：Herdr Bots 的命令行入口。找到 node 后运行同目录上一级的 cli.mjs。
+here="$(cd "$(dirname "$0")/.." && pwd)"
+node="${HB_NODE:-}"
+if [ -z "$node" ] && [ -f "$here/.node" ]; then node="$(cat "$here/.node")"; fi
+if [ -z "$node" ] || [ ! -x "$node" ]; then node="$(command -v node 2>/dev/null)"; fi
+if [ -z "$node" ] || [ ! -x "$node" ]; then
+  for c in /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.local/bin/node" "$HOME/.volta/bin/node"; do
+    if [ -x "$c" ]; then node="$c"; break; fi
+  done
+fi
+if [ -z "$node" ] || [ ! -x "$node" ]; then
+  echo "hb: 找不到 node。装好 Node.js 后重新运行 herdr-plus 的 install.sh。" >&2
+  exit 127
+fi
+exec "$node" "$here/cli.mjs" "$@"

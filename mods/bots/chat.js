@@ -175,6 +175,8 @@ function conversation(v, t, width, narrow) {
         .child(iconButton("chat-pin", ICON("pin"), "把终端固定成一个标签页", t, () => v.keep(home.terminal)))))
     .child(v_flex().id("bots-chat-scroll").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(v.scroll).px(12).py(10).gap(10).children(items))
     .when(Boolean(work), (el) => el.child(work))
+    .when(Boolean(home?.error), (el) => el.child(div().id("chat-error").flex_none().mx(12).mt(4).px(9).py(6).rounded(8)
+      .bg(alpha(t.blocked, "14")).text_size(11.5).text_color(t.blocked).child(`没能启动：${home.error}`)))
     .child(v_flex().flex_none().px(10).pt(6).pb(8).gap(4)
       .when(Boolean(answering), (el) => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.blocked)
         .child(div().flex_1().min_w(0).truncate().child(`回答 ${v.botName(answering.bot)}：${clip(answering.text, 40)}`))

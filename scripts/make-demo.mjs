@@ -100,8 +100,15 @@ stop(quill2, '三家竞品的定价对比整理好了：\n\n- **Aster**：免费
 hb(['note', '--scope', 'team', '--json', '--', '用户喜欢简短的中文汇报，先说结论']);
 hb(['note', '--scope', 'squad', '--bot', 'builder', '--json', '--', 'orbit-app 的测试用 pnpm test 跑']);
 
+// 6. 不同的 bot 用不同的 CLI：专门适配的直接选，别的带上启动命令
+hb(['config', 'review', 'agent', 'codex', '--json']);
+hb(['config', 'scout', 'agent', 'gemini', '--name', 'Gemini CLI', '--run', '["gemini"]', '--json']);
+
 const snap = JSON.parse(hb(['snapshot', '--chat', 'atlas']));
+// 和这台机器有关的部分换成固定的样子。
 snap.data = '~/.config/herdr-app/.bots';
+snap.workspace = '~/herdr-bots';
+snap.agents = snap.agents.map((a) => ({ ...a, installed: true }));
 const out = path.join(ROOT, 'mods/bots/demo.js');
 fs.writeFileSync(out, `// 示例数据：由 scripts/make-demo.mjs 生成，只在 \`herdr-app check\` 检查这个 mod 时使用。\nexport const DEMO = ${JSON.stringify(snap, null, 1)};\n`);
 console.log(`wrote ${path.relative(ROOT, out)}: ${snap.needs.length} needs, ${snap.tickets.length} tickets, ${snap.asks.length} asks, ${snap.chat.messages.length} messages`);

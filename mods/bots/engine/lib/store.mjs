@@ -1,6 +1,7 @@
 /**
  * 状态存储：一个 state.json（所有会话、任务、需求）加每个 bot 一份聊天记录（追加写）。
  * 没有常驻进程：每条命令拿锁、读、改、原子写回。数据放在 mod 目录之外，免得触发 mod 重载。
+ * bot 的终端开在另一个固定的目录（工作空间）里，见 workspaceDir()。
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,6 +23,45 @@ export function dataDir() {
 }
 
 export const engineDir = () => ENGINE_DIR;
+
+const expand = (dir) => path.resolve(String(dir).startsWith('~/') ? path.join(os.homedir(), String(dir).slice(2)) : String(dir));
+
+/**
+ * bot 团队固定的工作空间：所有 bot 的终端都开在这里，项目用绝对路径访问。
+ * 目录固定，CLI 的「是否信任这个目录」只需要确认一次；它不在 Herdr app 的目录里，
+ * 免得 CLI 沿着上级目录读到 Herdr 自己那份很长的 AGENTS.md，也免得 bot 写文件时让面板白刷新。
+ */
+export function workspaceDir(st) {
+  if (process.env.HB_WORKSPACE) return expand(process.env.HB_WORKSPACE);
+  if (st?.config?.workspace) return expand(st.config.workspace);
+  const standard = path.join(os.homedir(), '.config', 'herdr-app', '.bots');
+  return path.resolve(dataDir()) === standard ? path.join(os.homedir(), 'herdr-bots') : `${path.resolve(dataDir())}-workspace`;
+}
+
+const WORKSPACE_MARK = '<!-- herdr-bots:managed（这个文件由 Herdr Bots 维护；想自己改，先删掉这一行） -->';
+const WORKSPACE_NOTE = `${WORKSPACE_MARK}
+# Herdr Bots 的工作空间
+
+这里是 Herdr Bots 团队固定的工作空间（办公室），不是任何项目。
+
+- 你是谁、这个会话要做什么，写在会话开头的说明里。随时可以运行 \`hb brief\` 重新读一遍（找不到 hb 时用 \`"$HB_BIN/hb"\`）。
+- 项目在别处：用会话说明里给的绝对路径读写项目文件；在项目里运行命令时写成 \`cd <项目目录> && …\`。
+- 和用户、其他 bot 的往来都走 \`hb\`（\`hb help\` 列出所有命令）。会话说明要求用 \`hb reply\` 交答复时，每一轮结束前都要交。
+- 不属于任何项目的草稿和临时文件，放在 \`./<你的 handle>/\` 下面。
+`;
+
+/** 建好工作空间，放一份给各种 CLI 读的说明（AGENTS.md）。用户改过的不覆盖。 */
+export function ensureWorkspace(st) {
+  const dir = workspaceDir(st);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'AGENTS.md');
+  let current = null;
+  try { current = fs.readFileSync(file, 'utf8'); } catch {}
+  if (current === null || (current.startsWith(WORKSPACE_MARK) && current !== WORKSPACE_NOTE)) {
+    try { fs.writeFileSync(file, WORKSPACE_NOTE); } catch {}
+  }
+  return dir;
+}
 export const binDir = () => path.join(ENGINE_DIR, 'bin');
 
 const statePath = () => path.join(dataDir(), 'state.json');
@@ -58,7 +98,7 @@ export function emptyState() {
   return {
     v: 1,
     seq: { m: 0, t: 0, s: 0, n: 0, a: 0, k: 0, p: 0 },
-    config: { maxWorking: 4, agent: 'claude', model: '', permission: 'default', bots: {} },
+    config: { maxWorking: 4, agent: 'claude', model: '', permission: 'default', home: 'workspace', workspace: '', agents: {}, bots: {} },
     homes: {},
     sessions: {},
     tickets: {},
@@ -81,7 +121,7 @@ export function load() {
   try {
     const st = JSON.parse(text);
     const base = emptyState();
-    return { ...base, ...st, seq: { ...base.seq, ...st.seq }, config: { ...base.config, ...st.config } };
+    return { ...base, ...st, seq: { ...base.seq, ...st.seq }, config: { ...base.config, ...st.config, agents: { ...st.config?.agents }, bots: { ...st.config?.bots } } };
   } catch {
     // 读不懂的文件挪到一边，不覆盖。
     fs.renameSync(statePath(), `${statePath()}.corrupt-${Date.now()}`);

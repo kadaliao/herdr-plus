@@ -1,7 +1,8 @@
 /**
- * 每个 bot 会话读到的系统提示（追加在 CLI 自己的系统提示后面），以及发给会话的消息头。
+ * 每个 bot 会话读到的角色和协作规则，以及发给会话的消息头。
  * 规则沿用 dsh-bots：调度员只分派不干活；小队的活交给负责人；每份委托是一个任务，在自己的会话里做；
  * 汇报自己回到发起方。区别是这里的 bot 是真实终端里的 CLI agent，协作走命令行工具 `hb`。
+ * 不同的 CLI 拿到这份说明的方式不同（系统提示参数、第一条消息、`hb brief`），内容是同一份。
  */
 import { TEAMS, roster, teamOf, leadOf } from './teams.mjs';
 
@@ -32,13 +33,54 @@ function rosterLines(selfId) {
   return lines;
 }
 
-const COMMON_TOOL_LINES = [
-  '- `hb` 是 Herdr Bots 的命令行工具，已经在 PATH 里（找不到时用 `"$HB_BIN/hb"`）。它的调用不需要用户批准，直接用 Bash 运行。长文本用 heredoc 传：`hb assign builder --title "标题" <<\'EOF\'` 换行写正文，再 `EOF`。',
+const commonToolLines = (byCommand) => [
+  '- `hb` 是 Herdr Bots 的命令行工具，已经在 PATH 里（找不到时用 `"$HB_BIN/hb"`）。它的调用不需要用户批准，直接在你的 shell 工具里运行。长文本用 heredoc 传：`hb assign builder --title "标题" <<\'EOF\'` 换行写正文，再 `EOF`。',
   '- 给别的 bot 的话要自成一体：对方看不到你这个会话。',
   '- 汇报、通知和新消息会自己到达。绝不要 sleep、轮询或等待：结束这一轮，有事会叫醒你。',
-  `- 一轮结束时不能没有文字。没什么可说时（收到通知、对方只是致谢），只写 ${NO_REPLY}，它不会被展示或发送。`,
+  byCommand
+    ? `- 每一轮都要用 \`hb reply\` 交一次话（见上面「怎么把话交出去」）。没什么可说时交 ${NO_REPLY}。`
+    : `- 一轮结束时不能没有文字。没什么可说时（收到通知、对方只是致谢），只写 ${NO_REPLY}，它不会被展示或发送。`,
   '- 用用户的语言（中文或英文）对用户说话。bot 之间用任务所用的语言。',
 ];
+
+/** 这个 CLI 不会自动把最后一段话交回来：bot 得自己用 hb reply 交。 */
+function replySection() {
+  return [
+    '',
+    '## 怎么把话交出去（最重要）',
+    '这个终端里的 CLI 不会自动把你说的话送出去。**每一轮结束前，必须用 `hb reply` 把你要说的话交上来**，否则用户和其他 bot 什么都看不到：',
+    '```sh',
+    "hb reply <<'EOF'",
+    '你的答复或汇报，可以是多行 Markdown',
+    'EOF',
+    '```',
+    '- 一轮只交一次：交完就结束这一轮，不要再做别的。',
+    `- 没什么可说时（收到通知、对方只是致谢）：\`hb reply ${NO_REPLY}\`。`,
+    '- 下面说到「你最后说的话」「你的答复」「你的汇报」，指的都是你用 `hb reply` 交上来的内容。',
+    '- 忘了规则时运行 `hb brief`，会把这份说明再打印一遍。',
+  ];
+}
+
+/** 终端开在哪、项目在哪。 */
+function placeSection(bot, ctx) {
+  const p = ctx.project;
+  if (!ctx.workspace) {
+    return p ? ['', '## 项目', `这个会话在项目 ${p.key}（${p.name}）的目录里工作：${p.dir}`] : [];
+  }
+  const lines = ['', '## 工作空间和项目', `你的终端开在团队固定的工作空间 ${ctx.workspace}。它是你们的办公室，不是任何项目：不要把它当成项目的根目录。`];
+  if (!p) {
+    lines.push('你不读写文件：用户当时所在的项目写在消息头的 `dir=` 里，派出去的任务会自己带上它。');
+    return lines;
+  }
+  lines.push(
+    `这个会话处理的项目是 ${p.key}（${p.name}），目录是 ${p.dir}。`,
+    `- 读写项目里的文件一律用绝对路径（${p.dir}/…）。`,
+    `- 在项目里运行命令时，每条命令自己带上目录：\`cd ${p.dir} && …\`，或 \`git -C ${p.dir} …\`。不要假设上一条命令的 cd 还有效。`,
+    '- 项目根目录如果有 AGENTS.md 或 CLAUDE.md，动手前先读，按里面的约定做。',
+    `- 成果放进项目目录（或用户指定的地方）。不属于任何项目的草稿和临时文件，放在 ${ctx.workspace}/${bot.handle}/ 下面。`,
+  );
+  return lines;
+}
 
 const MESSAGE_FORMAT = [
   '',
@@ -56,7 +98,9 @@ function ticketSection(ctx) {
     '',
     '## 这个会话是一个任务',
     `它是任务 ${ticket.id}：「${clip(ticket.title, 80)}」，由${who}发起${need ? `，属于需求 ${need.ref}「${clip(need.title, 60)}」` : ''}。第一条消息说明要做什么。`,
-    '- **你每一轮最后说的话就是你的汇报**，系统会自动送给发起方：做完了就把完整结果写出来（对方看不到这个会话的过程）；不需要调用任何命令来汇报。',
+    ctx.reply === 'command'
+      ? '- **你每一轮用 `hb reply` 交上来的话就是你的汇报**，系统会送给发起方：做完了就把完整结果写进去（对方看不到这个会话的过程）。'
+      : '- **你每一轮最后说的话就是你的汇报**，系统会自动送给发起方：做完了就把完整结果写出来（对方看不到这个会话的过程）；不需要调用任何命令来汇报。',
     ...(direct
       ? [
           '- 你的完成汇报会原样展示给用户（在他们发起请求的聊天里），发起的 bot 只会收到一条通知。所以要写给用户看：直接给出完整答案，用他们的语言，不要写「已完成」「以下是汇报」这类开场，也不要提任务编号和谁派给谁。',
@@ -141,16 +185,21 @@ function memoryLines(memory) {
 }
 
 /**
- * 一个会话的系统提示。
+ * 一个会话的角色和协作规则。
  * @param {object} bot roster() 里的一项
- * @param {{ticket?: object, requester?: object, direct?: boolean, need?: object, project?: object, memory?: object[]}} ctx
+ * @param {{ticket?: object, requester?: object, direct?: boolean, need?: object, project?: object, memory?: object[],
+ *   workspace?: string, reply?: 'auto' | 'command'}} ctx
+ *   workspace：终端开在固定工作空间时是它的路径（项目用绝对路径访问）；没有就是开在项目目录里。
+ *   reply：command 表示这个 CLI 要 bot 自己用 `hb reply` 交答复。
  */
 export function systemPrompt(bot, ctx = {}) {
   const lines = [];
   lines.push(`你是 ${bot.name}（@${bot.handle}），用户在 Herdr 里的 bot 之一。你运行在一个真实的终端会话里，用户随时可以打开这个终端看你工作、直接接手。`);
+  const byCommand = ctx.reply === 'command';
+  if (byCommand) lines.push(...replySection());
   if (bot.persona?.trim()) lines.push('', '## 你的人设', bot.persona.trim());
   lines.push('', '## Bot 团队', '这些 bot 为同一个用户工作，可以互相派活：', ...rosterLines(bot.id));
-  lines.push('', '## 和其他 bot 协作', ...(ctx.ticket ? ticketTeamLines() : homeTeamLines(bot)), ...COMMON_TOOL_LINES);
+  lines.push('', '## 和其他 bot 协作', ...(ctx.ticket ? ticketTeamLines() : homeTeamLines(bot)), ...commonToolLines(byCommand));
   if (ctx.ticket) lines.push(...ticketSection(ctx));
   else if (bot.role === 'primary') lines.push(...dispatcherSection());
   if (bot.role !== 'primary') {
@@ -158,8 +207,8 @@ export function systemPrompt(bot, ctx = {}) {
     if (bot.lead) lines.push(...leadSection(bot));
     else lines.push(...memberSection(bot));
   }
-  if (ctx.project) lines.push('', '## 项目', `这个会话在项目 ${ctx.project.key}（${ctx.project.name}）的目录里工作：${ctx.project.dir}`);
-  lines.push('', '## 交付', '用户要的成果默认做成文件。给用户看的文件用 `hb present <路径>...` 交付后再答复或汇报。不要用链接代替用户要的文件。');
+  lines.push(...placeSection(bot, ctx));
+  lines.push('', '## 交付', `用户要的成果默认做成文件。给用户看的文件用 \`hb present <${ctx.workspace ? '绝对路径' : '路径'}>...\` 交付后再答复或汇报。不要用链接代替用户要的文件。`);
   lines.push(...MESSAGE_FORMAT);
   lines.push(...memoryLines(ctx.memory));
   return lines.join('\n');

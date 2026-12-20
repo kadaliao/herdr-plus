@@ -1,3 +1,6 @@
 .e2e/
 mods/bots/engine/.node
 .DS_Store
+# herdr-app check 生成的类型声明
+mods/bots/gpui-kit.d.ts
+mods/bots/jsconfig.json

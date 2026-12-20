@@ -4,6 +4,8 @@
 #   ./uninstall.sh           卸载，保留聊天和任务数据（<app 目录>/.bots/）
 #   ./uninstall.sh --purge   连数据一起删掉
 #
+# bot 的工作空间（默认 ~/herdr-bots）不会删：里面可能有它们留下的草稿。
+#
 # 会先关掉 bot 的终端、把布局切回 main。用 HERDR_APP_HOME 指定另一个 Herdr app 目录。
 set -eu
 
@@ -12,12 +14,14 @@ purge=0
 for arg in "$@"; do
   case "$arg" in
     --purge) purge=1 ;;
-    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "不认识的参数：$arg" >&2; exit 2 ;;
   esac
 done
 
+workspace=""
 if [ -x "$app/mods/bots/engine/bin/hb" ]; then
+  workspace="$(HERDR_APP_HOME="$app" sh "$app/mods/bots/engine/bin/hb" workspace 2>/dev/null || true)"
   HERDR_APP_HOME="$app" sh "$app/mods/bots/engine/bin/hb" shutdown || true
 fi
 if command -v herdr-app >/dev/null 2>&1; then
@@ -46,4 +50,7 @@ if [ "$purge" = 1 ]; then
   echo "数据也删掉了（$app/.bots）。"
 elif [ -d "$app/.bots" ]; then
   echo "聊天和任务数据还在 $app/.bots；不要了就运行 ./uninstall.sh --purge。"
+fi
+if [ -n "$workspace" ] && [ -d "$workspace" ]; then
+  echo "bot 的工作空间还在 $workspace（里面可能有它们留下的草稿）；不要了自己删掉。"
 fi

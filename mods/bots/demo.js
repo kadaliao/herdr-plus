@@ -1,15 +1,96 @@
 // 示例数据：由 scripts/make-demo.mjs 生成，只在 `herdr-app check` 检查这个 mod 时使用。
 export const DEMO = {
  "ok": true,
- "at": 1797769138855,
+ "at": 1797775914057,
  "data": "~/.config/herdr-app/.bots",
  "config": {
   "maxWorking": 4,
   "agent": "claude",
   "model": "",
   "permission": "default",
-  "bots": {}
+  "home": "workspace",
+  "workspace": "",
+  "agents": {
+   "gemini": {
+    "name": "Gemini CLI",
+    "run": [
+     "gemini"
+    ]
+   }
+  },
+  "bots": {
+   "review": {
+    "agent": "codex"
+   },
+   "scout": {
+    "agent": "gemini"
+   }
+  }
  },
+ "agents": [
+  {
+   "id": "claude",
+   "name": "Claude Code",
+   "kind": "claude",
+   "source": "builtin",
+   "reply": "auto",
+   "permission": [
+    "acceptEdits",
+    "bypass"
+   ],
+   "command": "claude",
+   "installed": true,
+   "changed": false
+  },
+  {
+   "id": "codex",
+   "name": "Codex",
+   "kind": "codex",
+   "source": "builtin",
+   "reply": "auto",
+   "permission": [
+    "bypass"
+   ],
+   "command": "codex --no-daemon",
+   "installed": true,
+   "changed": false
+  },
+  {
+   "id": "pi",
+   "name": "Pi",
+   "kind": "pi",
+   "source": "builtin",
+   "reply": "command",
+   "permission": [],
+   "command": "pi",
+   "installed": true,
+   "changed": false
+  },
+  {
+   "id": "opencode",
+   "name": "OpenCode",
+   "kind": "opencode",
+   "source": "builtin",
+   "reply": "command",
+   "permission": [],
+   "command": "opencode",
+   "installed": true,
+   "changed": false
+  },
+  {
+   "id": "gemini",
+   "name": "Gemini CLI",
+   "kind": "generic",
+   "source": "herdr",
+   "reply": "command",
+   "permission": [],
+   "command": "gemini",
+   "installed": true,
+   "changed": false
+  }
+ ],
+ "home": "workspace",
+ "workspace": "~/herdr-bots",
  "teams": [
   {
    "id": "dev",
@@ -54,8 +135,11 @@ export const DEMO = {
    "config": {
     "agent": "claude",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
    },
+   "agentName": "Claude Code",
+   "own": {},
    "home": {
     "id": "s1",
     "kind": "home",
@@ -64,6 +148,7 @@ export const DEMO = {
     "terminal": "t11",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -82,6 +167,7 @@ export const DEMO = {
      "terminal": "t11",
      "cwd": "/Users/demo/orbit-app",
      "project": "p1",
+     "agent": "claude",
      "busy": false,
      "blocked": null,
      "error": null,
@@ -102,7 +188,7 @@ export const DEMO = {
    "asks": 0,
    "unread": 2,
    "last": {
-    "at": 1797769138730,
+    "at": 1797775913860,
     "text": "三家竞品的定价对比整理好了： Aster：免费版 + 每席 $8/月 Nimbus：只有团队版，$12/月起 Lumen：按用量计费 我们的定价落在中间，详细…",
     "kind": "report"
    }
@@ -120,8 +206,11 @@ export const DEMO = {
    "config": {
     "agent": "claude",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
    },
+   "agentName": "Claude Code",
+   "own": {},
    "home": null,
    "homes": [],
    "sessions": [
@@ -148,8 +237,11 @@ export const DEMO = {
    "config": {
     "agent": "claude",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
    },
+   "agentName": "Claude Code",
+   "own": {},
    "home": null,
    "homes": [],
    "sessions": [
@@ -174,9 +266,14 @@ export const DEMO = {
    "bio": "只看 diff、分支或 PR 的正确性和安全性。",
    "persona": "你负责审查 diff。只报告这次改动引入的、有证据的正确性、安全、兼容性或性能问题，并给出文件和行号。没有问题就批准。不挑代码风格。你只读代码，不改代码。",
    "config": {
-    "agent": "claude",
+    "agent": "codex",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
+   },
+   "agentName": "Codex",
+   "own": {
+    "agent": "codex"
    },
    "home": null,
    "homes": [],
@@ -202,8 +299,11 @@ export const DEMO = {
    "config": {
     "agent": "claude",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
    },
+   "agentName": "Claude Code",
+   "own": {},
    "home": null,
    "homes": [],
    "sessions": [
@@ -228,9 +328,14 @@ export const DEMO = {
    "bio": "找事实、找来源、看大家在聊什么，提选题。",
    "persona": "你负责调研选题：找事实、数据、引语和真实讨论，并附链接。区分已知事实和观点。汇报一份写手拿来就能用的紧凑资料包。",
    "config": {
-    "agent": "claude",
+    "agent": "gemini",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
+   },
+   "agentName": "Gemini CLI",
+   "own": {
+    "agent": "gemini"
    },
    "home": null,
    "homes": [],
@@ -241,7 +346,7 @@ export const DEMO = {
    "activity": {
     "text": "运行 `python3 summarize.py threads.json`",
     "steps": 2,
-    "since": 1797769138322
+    "since": 1797775913493
    },
    "working": 1,
    "openTickets": 1,
@@ -262,8 +367,11 @@ export const DEMO = {
    "config": {
     "agent": "claude",
     "model": "",
-    "permission": "default"
+    "permission": "default",
+    "home": "workspace"
    },
+   "agentName": "Claude Code",
+   "own": {},
    "home": null,
    "homes": [],
    "sessions": [],
@@ -302,14 +410,14 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797769138587,
+     "at": 1797775913729,
      "text": "整理三家竞品的定价对比"
     }
    ],
    "waiting": [],
    "results": [
     {
-     "at": 1797769138729,
+     "at": 1797775913860,
      "status": "done",
      "text": "三家竞品的定价对比整理好了：\n\n- **Aster**：免费版 + 每席 $8/月\n- **Nimbus**：只有团队版，$12/月起\n- **Lumen**：按用量计费\n\n我们的定价落在中间，详细对比见文件。",
      "files": [
@@ -326,8 +434,8 @@ export const DEMO = {
    "bots": [
     "quill"
    ],
-   "createdAt": 1797769138587,
-   "updatedAt": 1797769138730,
+   "createdAt": 1797775913729,
+   "updatedAt": 1797775913860,
    "finishedAt": null,
    "archived": false
   },
@@ -354,8 +462,8 @@ export const DEMO = {
    "waiting": [],
    "results": [],
    "bots": [],
-   "createdAt": 1797769138447,
-   "updatedAt": 1797769138447,
+   "createdAt": 1797775913604,
+   "updatedAt": 1797775913604,
    "finishedAt": null,
    "archived": false
   },
@@ -385,7 +493,7 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797769138082,
+     "at": 1797775913275,
      "text": "给 1.0 写一篇发布说明，先看看大家最近在讨论什么"
     }
    ],
@@ -395,8 +503,8 @@ export const DEMO = {
     "quill",
     "scout"
    ],
-   "createdAt": 1797769138082,
-   "updatedAt": 1797769138082,
+   "createdAt": 1797775913275,
+   "updatedAt": 1797775913275,
    "finishedAt": null,
    "archived": false
   },
@@ -427,7 +535,7 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797769137479,
+     "at": 1797775912716,
      "text": "手机端首页的封面被裁掉了，修一下"
     }
    ],
@@ -440,8 +548,8 @@ export const DEMO = {
     "tester",
     "review"
    ],
-   "createdAt": 1797769137479,
-   "updatedAt": 1797769137946,
+   "createdAt": 1797775912716,
+   "updatedAt": 1797775913143,
    "finishedAt": null,
    "archived": false
   }
@@ -468,6 +576,7 @@ export const DEMO = {
     "terminal": "t17",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -480,7 +589,7 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797769138729,
+     "at": 1797775913860,
      "status": "done",
      "text": "三家竞品的定价对比整理好了：\n\n- **Aster**：免费版 + 每席 $8/月\n- **Nimbus**：只有团队版，$12/月起\n- **Lumen**：按用量计费\n\n我们的定价落在中间，详细对比见文件。",
      "files": [
@@ -492,11 +601,11 @@ export const DEMO = {
      ]
     }
    ],
-   "createdAt": 1797769138587,
-   "startedAt": 1797769138600,
-   "endedAt": 1797769138729,
+   "createdAt": 1797775913730,
+   "startedAt": 1797775913740,
+   "endedAt": 1797775913860,
    "endedBy": "worker",
-   "updatedAt": 1797769138729
+   "updatedAt": 1797775913860
   },
   {
    "id": "t5",
@@ -519,6 +628,7 @@ export const DEMO = {
     "terminal": "t16",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": true,
     "blocked": null,
     "error": null,
@@ -528,17 +638,17 @@ export const DEMO = {
     "activity": {
      "text": "运行 `python3 summarize.py threads.json`",
      "steps": 2,
-     "since": 1797769138322
+     "since": 1797775913493
     },
     "started": true
    },
    "reason": "",
    "reports": [],
-   "createdAt": 1797769138223,
-   "startedAt": 1797769138235,
+   "createdAt": 1797775913406,
+   "startedAt": 1797775913417,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797769138322
+   "updatedAt": 1797775913493
   },
   {
    "id": "t4",
@@ -563,6 +673,7 @@ export const DEMO = {
     "terminal": "t15",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -575,17 +686,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797769138280,
+     "at": 1797775913454,
      "status": "progress",
      "text": "已请 Scout 调研，等资料。",
      "files": []
     }
    ],
-   "createdAt": 1797769138082,
-   "startedAt": 1797769138094,
+   "createdAt": 1797775913275,
+   "startedAt": 1797775913286,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797769138279
+   "updatedAt": 1797775913454
   },
   {
    "id": "t3",
@@ -608,6 +719,7 @@ export const DEMO = {
     "terminal": "t14",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -620,17 +732,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797769137946,
+     "at": 1797775913143,
      "status": "done",
      "text": "**批准。** `cover.css:42` 的 `object-fit: contain` 改动没有引入正确性或安全问题。",
      "files": []
     }
    ],
-   "createdAt": 1797769137678,
-   "startedAt": 1797769137693,
-   "endedAt": 1797769137946,
+   "createdAt": 1797775912889,
+   "startedAt": 1797775912899,
+   "endedAt": 1797775913143,
    "endedBy": "worker",
-   "updatedAt": 1797769137946
+   "updatedAt": 1797775913143
   },
   {
    "id": "t2",
@@ -653,6 +765,7 @@ export const DEMO = {
     "terminal": "t13",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -665,17 +778,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797769137862,
+     "at": 1797775913052,
      "status": "question",
      "text": "等用户确认裁切方式后继续验证。",
      "files": []
     }
    ],
-   "createdAt": 1797769137616,
-   "startedAt": 1797769137630,
+   "createdAt": 1797775912840,
+   "startedAt": 1797775912850,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797769137862
+   "updatedAt": 1797775913052
   },
   {
    "id": "t1",
@@ -701,6 +814,7 @@ export const DEMO = {
     "terminal": "t12",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": false,
     "blocked": null,
     "error": null,
@@ -713,17 +827,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797769137734,
+     "at": 1797775912937,
      "status": "progress",
      "text": "已经改了 cover.css，请 Tester 和 Review 检查，等他们的结果。",
      "files": []
     }
    ],
-   "createdAt": 1797769137479,
-   "startedAt": 1797769137492,
+   "createdAt": 1797775912716,
+   "startedAt": 1797775912726,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797769137734
+   "updatedAt": 1797775912937
   }
  ],
  "asks": [
@@ -740,7 +854,7 @@ export const DEMO = {
     "保留完整画面",
     "铺满首屏"
    ],
-   "at": 1797769137819
+   "at": 1797775913015
   }
  ],
  "projects": [
@@ -758,7 +872,7 @@ export const DEMO = {
    "scope": "team",
    "owner": "",
    "text": "用户喜欢简短的中文汇报，先说结论",
-   "at": 1797769138771,
+   "at": 1797775913898,
    "by": "user"
   },
   {
@@ -766,7 +880,7 @@ export const DEMO = {
    "scope": "squad",
    "owner": "dev",
    "text": "orbit-app 的测试用 pnpm test 跑",
-   "at": 1797769138812,
+   "at": 1797775913936,
    "by": "builder"
   }
  ],
@@ -780,14 +894,14 @@ export const DEMO = {
   "messages": [
    {
     "id": "m1",
-    "at": 1797769136888,
+    "at": 1797775912319,
     "kind": "topic",
     "session": "s1",
     "project": "p1"
    },
    {
     "id": "m2",
-    "at": 1797769136889,
+    "at": 1797775912319,
     "kind": "user",
     "text": "手机端首页的封面被裁掉了，修一下",
     "session": "s1",
@@ -796,7 +910,7 @@ export const DEMO = {
    },
    {
     "id": "m4",
-    "at": 1797769137479,
+    "at": 1797775912717,
     "kind": "delegate",
     "from": "atlas",
     "to": "builder",
@@ -808,7 +922,7 @@ export const DEMO = {
    },
    {
     "id": "m5",
-    "at": 1797769137534,
+    "at": 1797775912763,
     "kind": "reply",
     "from": "atlas",
     "text": "Builder 在看了，修好后它会直接告诉你。",
@@ -817,7 +931,7 @@ export const DEMO = {
    },
    {
     "id": "m7",
-    "at": 1797769137616,
+    "at": 1797775912840,
     "kind": "delegate",
     "from": "builder",
     "to": "tester",
@@ -829,7 +943,7 @@ export const DEMO = {
    },
    {
     "id": "m9",
-    "at": 1797769137678,
+    "at": 1797775912889,
     "kind": "delegate",
     "from": "builder",
     "to": "review",
@@ -841,7 +955,7 @@ export const DEMO = {
    },
    {
     "id": "m10",
-    "at": 1797769137819,
+    "at": 1797775913015,
     "kind": "ask",
     "from": "tester",
     "ask": "a1",
@@ -857,7 +971,7 @@ export const DEMO = {
    },
    {
     "id": "m12",
-    "at": 1797769137946,
+    "at": 1797775913143,
     "kind": "report",
     "quiet": true,
     "from": "review",
@@ -872,7 +986,7 @@ export const DEMO = {
    },
    {
     "id": "m13",
-    "at": 1797769137992,
+    "at": 1797775913189,
     "kind": "user",
     "text": "给 1.0 写一篇发布说明，先看看大家最近在讨论什么",
     "session": "s1",
@@ -881,7 +995,7 @@ export const DEMO = {
    },
    {
     "id": "m15",
-    "at": 1797769138082,
+    "at": 1797775913275,
     "kind": "delegate",
     "from": "atlas",
     "to": "quill",
@@ -893,7 +1007,7 @@ export const DEMO = {
    },
    {
     "id": "m16",
-    "at": 1797769138135,
+    "at": 1797775913328,
     "kind": "reply",
     "from": "atlas",
     "text": "交给内容工作室了，Quill 会带着 Scout 的调研来写。",
@@ -902,7 +1016,7 @@ export const DEMO = {
    },
    {
     "id": "m18",
-    "at": 1797769138223,
+    "at": 1797775913406,
     "kind": "delegate",
     "from": "quill",
     "to": "scout",
@@ -914,7 +1028,7 @@ export const DEMO = {
    },
    {
     "id": "m19",
-    "at": 1797769138490,
+    "at": 1797775913644,
     "kind": "user",
     "text": "整理三家竞品的定价对比",
     "session": "s1",
@@ -923,7 +1037,7 @@ export const DEMO = {
    },
    {
     "id": "m21",
-    "at": 1797769138587,
+    "at": 1797775913730,
     "kind": "delegate",
     "from": "atlas",
     "to": "quill",
@@ -935,7 +1049,7 @@ export const DEMO = {
    },
    {
     "id": "m22",
-    "at": 1797769138644,
+    "at": 1797775913780,
     "kind": "reply",
     "from": "atlas",
     "text": "Quill 在整理了。",
@@ -944,7 +1058,7 @@ export const DEMO = {
    },
    {
     "id": "m23",
-    "at": 1797769138730,
+    "at": 1797775913860,
     "kind": "report",
     "from": "quill",
     "ticket": "t6",
@@ -972,6 +1086,7 @@ export const DEMO = {
     "terminal": "t16",
     "cwd": "/Users/demo/orbit-app",
     "project": "p1",
+    "agent": "claude",
     "busy": true,
     "blocked": null,
     "error": null,
@@ -981,7 +1096,7 @@ export const DEMO = {
     "activity": {
      "text": "运行 `python3 summarize.py threads.json`",
      "steps": 2,
-     "since": 1797769138322
+     "since": 1797775913493
     },
     "started": true
    }

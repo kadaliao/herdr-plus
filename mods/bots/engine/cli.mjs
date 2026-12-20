@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 /**
  * hb：Herdr Bots 的命令行。三类调用者：
- * - bot（在自己的终端会话里，环境变量 HB_SESSION 说明是谁）：team / assign / say / ask / present / tasks / stop / note
+ * - bot（在自己的终端会话里，环境变量 HB_SESSION 说明是谁）：team / assign / say / ask / present / tasks / stop / note / reply / brief
  * - 面板（Herdr app 里的 mod，带 --json）：snapshot / send / answer / ticket / need / topic / config / tick …
  * - CLI agent 的钩子：hook session-start | prompt | stop | tool | session-end | codex-notify
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { mutate, load, writeActivity, readActivity, log, dataDir } from './lib/store.mjs';
+import { mutate, load, writeActivity, readActivity, log, dataDir, runDir, workspaceDir } from './lib/store.mjs';
 import { TEAMS, roster, findBot } from './lib/teams.mjs';
-import { clip } from './lib/prompt.mjs';
+import { clip, headerIds } from './lib/prompt.mjs';
 import * as core from './lib/core.mjs';
-import { flush, flushLater, tick, doctor, shutdown } from './lib/runtime.mjs';
+import { flush, flushLater, tick, doctor, shutdown, settle } from './lib/runtime.mjs';
 import { snapshot } from './lib/view.mjs';
 
-const VALUED = new Set(['title', 'need', 'option', 'note', 'scope', 'cwd', 'space', 'chat', 'tail', 'bot', 'desc', 'report-to', 'to']);
+const VALUED = new Set(['title', 'need', 'option', 'note', 'scope', 'cwd', 'space', 'chat', 'tail', 'bot', 'desc', 'report-to', 'to', 'name', 'run', 'line']);
 const MULTI = new Set(['option']);
 
 function parse(argv) {
@@ -130,11 +130,20 @@ function hook(event, argv) {
   if (event === 'codex-notify') {
     try { p = JSON.parse(argv.at(-1) ?? '{}'); } catch {}
     if (p.type && p.type !== 'agent-turn-complete') return;
+    const inputs = (p['input-messages'] ?? []).join('\n');
+    const thread = String(p['thread-id'] ?? p.thread_id ?? '');
     mutate((st) => {
       const s = st.sessions[SESSION];
-      if (s && !s.busy) core.onPrompt(st, { session: SESSION, prompt: (p['input-messages'] ?? []).join('\n') || '[hb:none]' });
+      if (!s) return;
+      // Codex 自己的后台小任务（比如给会话起标题）是另一条对话，也会触发 notify：只认这个会话的那一条。
+      // 带着我们消息头的就是它；记下它的 id，终端重启时用 codex resume 接着原来的对话。
+      if (thread) {
+        if (headerIds(inputs).length) s.agentSession = thread;
+        else if (s.agentSession !== thread) return;
+      }
+      if (!s.busy) core.onPrompt(st, { session: SESSION, prompt: inputs || '[hb:none]' });
       core.onSessionStart(st, { session: SESSION });
-      core.onStop(st, { session: SESSION, text: p['last-assistant-message'] ?? '' });
+      core.onStop(st, { session: SESSION, text: p['last-assistant-message'] ?? '', auto: true });
     });
     flushLater();
     return;
@@ -162,7 +171,7 @@ function hook(event, argv) {
   }
   if (event === 'stop') {
     const text = p.last_assistant_message ?? lastAssistantText(p.transcript_path);
-    mutate((st) => core.onStop(st, { session: SESSION, text }));
+    mutate((st) => core.onStop(st, { session: SESSION, text, auto: true }));
     flushLater();
     return;
   }
@@ -199,18 +208,18 @@ function main() {
     case 'assign': {
       const [to, ...parts] = rest;
       if (!to) throw new core.UserError('用法：hb assign <handle> --title "标题" [--need "一句话需求"] [--report-to me]，正文走 heredoc');
-      const r = mutate((st) => core.assign(st, { from: SESSION, to, title: flags.title, text: textOf(parts), need: flags.need, relay: flags['report-to'] === 'me' }));
+      const r = mutate((st) => { core.touch(st, SESSION); return core.assign(st, { from: SESSION, to, title: flags.title, text: textOf(parts), need: flags.need, relay: flags['report-to'] === 'me' }); });
       flush();
       return out(json, r, `已开任务 ${r.ticket} → @${r.bot}${r.need ? `（需求 ${r.need}）` : ''}。它在自己的会话里做；${r.relay ? '汇报会作为新消息回到这里' : '做完会直接答复用户，你会收到一条通知'}。不要等待或轮询：${SESSION && load().sessions[SESSION]?.kind === 'ticket' ? '把你这一轮收尾，最后一句话简短说明在等谁' : '用一句话告诉用户接下来会怎样，然后结束这一轮'}。`);
     }
     case 'say': {
       const [ticket, ...parts] = rest;
-      const r = mutate((st) => core.say(st, { from: SESSION, ticket, text: textOf(parts), byUser: Boolean(flags.user) }));
+      const r = mutate((st) => { core.touch(st, SESSION); return core.say(st, { from: SESSION, ticket, text: textOf(parts), byUser: Boolean(flags.user) }); });
       flush();
       return out(json, r, `已补充给任务 ${r.ticket}。`);
     }
     case 'ask': {
-      const r = mutate((st) => core.ask(st, { session: SESSION, text: textOf(rest), options: flags.option }));
+      const r = mutate((st) => { core.touch(st, SESSION); return core.ask(st, { session: SESSION, text: textOf(rest), options: flags.option }); });
       return out(json, r, `问题已发给用户（${r.ask}）。现在结束这一轮：最后一句话简短说明在等用户回答什么。答案会作为新消息到达。`);
     }
     case 'present': {
@@ -218,11 +227,25 @@ function main() {
       const missing = files.filter((f) => !fs.existsSync(f));
       if (!files.length) throw new core.UserError('用法：hb present <文件路径>... [--note "说明"]');
       if (missing.length) throw new core.UserError(`文件不存在：${missing.join('，')}`);
-      const r = mutate((st) => core.present(st, { session: SESSION, files, note: flags.note }));
+      const r = mutate((st) => { core.touch(st, SESSION); return core.present(st, { session: SESSION, files, note: flags.note }); });
       return out(json, r, `已登记 ${files.length} 个文件，它们会跟着你这一轮的${load().sessions[SESSION]?.kind === 'ticket' ? '汇报' : '答复'}交给用户。`);
     }
     case 'tasks':
       return out(json, {}, tasksText(load(), rest[0]));
+    case 'reply': {
+      // 不会自动把最后一段话交回来的 CLI 用它交答复 / 汇报。
+      const r = mutate((st) => core.onReply(st, { session: SESSION, text: textOf(rest) }));
+      flushLater();
+      return out(json, r, `已交上去。现在结束这一轮：不要再做别的，新消息会自己到达。`);
+    }
+    case 'brief': {
+      if (!SESSION || !load().sessions[SESSION]) throw new core.UserError('这个命令要在 bot 的会话里运行（没有 HB_SESSION）。');
+      let text = '';
+      try { text = fs.readFileSync(path.join(runDir(SESSION), 'prompt.md'), 'utf8'); } catch {}
+      if (!text) throw new core.UserError('这个会话还没有说明文件。');
+      mutate((st) => core.touch(st, SESSION));
+      return out(json, { brief: text }, text);
+    }
     case 'stop': {
       const r = mutate((st) => core.ticketAction(st, { ticket: rest[0], action: 'stop', from: SESSION }));
       flush();
@@ -285,9 +308,22 @@ function main() {
       mutate((st) => core.markSeen(st, { bot: rest[0], message: rest[1] }));
       return out(json, {}, '');
     case 'config': {
+      // hb config <global|bot> <key> [值]；换 CLI 时可以带启动命令：
+      //   hb config global agent --line "gemini --yolo"          自己写一行命令（名字取第一个词，或 --name）
+      //   hb config builder agent cursor --name Cursor --run '["agent"]'   面板用：Herdr 认识的 agent
+      //   hb config agent-forget <id>                            把自己加的 CLI 从设置里拿掉
+      if (rest[0] === 'agent-forget') { const r = mutate((st) => core.agentForget(st, { id: rest[1] })); return out(json, r, '已拿掉。'); }
       const [target, key, value] = rest;
-      const r = mutate((st) => core.configSet(st, { target, key, value }));
+      let run;
+      if (flags.run !== undefined) { try { run = JSON.parse(flags.run); } catch { throw new core.UserError('--run 要是 JSON 数组，例如 \'["gemini"]\''); } }
+      const r = mutate((st) => core.configSet(st, { target, key, value, name: flags.name, run, line: flags.line }));
       return out(json, r, '已保存，下一个新会话生效。');
+    }
+    case 'settle':
+      return out(json, settle(rest[0]), '');
+    case 'workspace': {
+      const dir = workspaceDir(load());
+      return out(json, { workspace: dir }, dir);
     }
     case 'tick':
       return out(json, { flush: tick() }, '');
@@ -299,7 +335,14 @@ function main() {
     }
     case 'doctor': {
       const d = doctor();
-      return out(json, { doctor: d }, [`node ${d.node}`, `hc ${d.hc ?? '没找到'}${d.core ? `（core ${d.core}）` : ''}`, `claude ${d.claude ?? '没找到'}`, `codex ${d.codex ?? '没找到'}`, `数据 ${d.data}`, ...d.problems.map((p) => `! ${p}`)].join('\n'));
+      return out(json, { doctor: d }, [
+        `node ${d.node}`,
+        `hc ${d.hc ?? '没找到'}${d.core ? `（core ${d.core}）` : ''}`,
+        ...d.agents.map((a) => `${a.id} ${a.path ?? '没找到'}${a.id === d.default ? '（默认）' : ''}`),
+        d.home === 'project' ? '终端开在各自的项目目录里' : `工作空间 ${d.workspace}`,
+        `数据 ${d.data}`,
+        ...d.problems.map((p) => `! ${p}`),
+      ].join('\n'));
     }
     default:
       process.stdout.write([
@@ -314,7 +357,13 @@ function main() {
         '  hb tasks [任务id]               看任务和汇报',
         '  hb stop <任务id>                停掉你派出去的任务',
         '  hb note [--scope self|squad|team|project] "内容"   记一条记忆',
+        '  hb reply                        把这一轮的答复 / 汇报交上来（正文走 heredoc）。不会自动交话的 CLI 每一轮都要用',
+        '  hb brief                        重新打印这个会话的角色和协作规则',
         '',
+        '设置：hb config <global|bot> <agent|model|permission|maxWorking|home|workspace> [值]',
+        '  换 CLI：hb config global agent codex；别的 CLI 给出启动命令：hb config global agent --line "gemini"',
+        '  model 是 CLI 自己的模型名：global 的只给用默认 CLI 的 bot，单独换了 CLI 的 bot 单独设（hb config review model …）',
+        '工作空间在哪：hb workspace',
         '排查：hb doctor；关掉所有 bot 终端：hb shutdown',
       ].join('\n') + '\n');
   }

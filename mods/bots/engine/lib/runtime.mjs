@@ -5,28 +5,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
-import { mutate, runDir, dataDir, binDir, engineDir, log } from './store.mjs';
+import { mutate, load, runDir, dataDir, binDir, engineDir, log, workspaceDir, ensureWorkspace } from './store.mjs';
 import { roster } from './teams.mjs';
 import { systemPrompt } from './prompt.mjs';
-import { reconcile, memoryFor, botConfig, needRef } from './core.mjs';
+import { reconcile, memoryFor, botConfig, needRef, onPrompt } from './core.mjs';
+import { which, agentOf, agentProgram, listAgents, needsShell, splitLine } from './agents.mjs';
+
+export { which };
 
 const now = () => Date.now();
 const LEASE_MS = 45000;
+/** 终端一启动就退出的会话：隔这么久才自己再试；期间有新消息进来会马上再试。 */
+const RETRY_MS = 10 * 60 * 1000;
 const KEEP_DONE_MS = 12 * 60 * 60 * 1000;
-
-/** 找一个程序：环境变量指定的、PATH 里的、常见安装位置。 */
-export function which(name) {
-  const override = process.env[`HB_${name.toUpperCase()}`];
-  if (override && fs.existsSync(override)) return override;
-  const dirs = [...String(process.env.PATH ?? '').split(':'), path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.claude/local'), path.join(os.homedir(), 'bin')];
-  for (const dir of dirs) {
-    if (!dir) continue;
-    const file = path.join(dir, name);
-    try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch {}
-  }
-  return null;
-}
 
 function hc(args, { timeout = 20000 } = {}) {
   const bin = which('hc');
@@ -52,11 +45,49 @@ export function hcList() {
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-function claudeSettings() {
+/** hc 出错时打印的是一段 JSON：取出里面那句话，以及是不是「现在不行、等会儿再试」。 */
+function hcError(r, fallback) {
+  const raw = r.stderr.trim() || r.stdout.trim();
+  try {
+    const e = JSON.parse(raw).error;
+    if (e?.message) return { message: String(e.message).slice(0, 300), transient: e.kind === 'unavailable' };
+  } catch {}
+  return { message: (raw || fallback).slice(0, 300), transient: false };
+}
+
+/**
+ * OpenCode 访问启动目录以外的地方要问一次。终端开在工作空间里时，给这个会话放行它要处理的项目目录
+ * （只这一个目录，只这一个会话；用户自己在环境变量里给的配置保留）。
+ */
+function opencodeConfig(projectDir) {
+  let base = {};
+  try { base = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}') ?? {}; } catch {}
+  const permission = base.permission && typeof base.permission === 'object' ? base.permission : {};
+  const current = permission.external_directory;
+  if (current === 'allow') return null;
+  const rules = current && typeof current === 'object' ? { ...current } : current ? { '*': current } : {};
+  const dirs = new Set([projectDir]);
+  try { dirs.add(fs.realpathSync(projectDir)); } catch {}
+  for (const dir of dirs) { rules[`${dir}/*`] = 'allow'; rules[dir] = 'allow'; }
+  return JSON.stringify({ ...base, permission: { ...permission, external_directory: rules } });
+}
+
+/** 用户自己的 Claude Code 平时用哪种权限模式（「跟随 CLI」时要知道）。只读这一个字段。 */
+function claudeDefaultMode() {
+  try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'settings.json'), 'utf8')).permissions?.defaultMode ?? null; } catch { return null; }
+}
+
+/**
+ * 这个会话的 Claude Code 设置：钩子，和不用问的几件事。
+ * 终端开在工作空间里时，项目目录要另外放行：读不用问；自动接受编辑的模式下，改也不用问。
+ * 只放行文件读写，不把项目加成工作目录，所以项目里的 .claude 设置、钩子、技能都不会被加载。
+ */
+function claudeSettings({ projectDir = null, edits = false } = {}) {
   const hb = `/bin/sh ${q(path.join(binDir(), 'hb'))}`;
   const hook = (name) => [{ hooks: [{ type: 'command', command: `${hb} hook ${name}` }] }];
+  const files = projectDir && projectDir !== '/' ? [`Read(/${projectDir}/**)`, ...(edits ? [`Edit(/${projectDir}/**)`] : [])] : [];
   return {
-    permissions: { allow: ['Bash(hb:*)', 'Bash(hb *)'] },
+    permissions: { allow: ['Bash(hb:*)', 'Bash(hb *)', ...files] },
     hooks: {
       SessionStart: hook('session-start'),
       UserPromptSubmit: hook('prompt'),
@@ -67,10 +98,31 @@ function claudeSettings() {
   };
 }
 
-/** 生成一个会话的启动文件，返回 hc run 的参数。 */
+/**
+ * 终端开在哪：固定工作空间（默认）或项目目录。每次启动终端时按当时的设置来。
+ * 目录或 CLI 和上一次启动不一样时，原来的对话接不上（CLI 按目录存对话），这次从头开始。
+ */
+function launchPlace(st, s, cfg, agent) {
+  const workspace = cfg.home === 'project' ? null : ensureWorkspace(st);
+  const dir = workspace ?? s.cwd;
+  // 升级前启动过的会话没有记目录：那时都开在项目目录里。
+  const before = s.launchDir ?? (s.startedAt ? s.cwd : null);
+  const moved = Boolean(before && before !== dir) || Boolean(s.agent && s.agent !== agent.id);
+  if (moved) { s.claudeId = null; s.agentSession = null; }
+  s.launchDir = dir;
+  s.agent = agent.id;
+  return { dir, workspace };
+}
+
+/** 生成一个会话的启动文件，返回 hc run 的参数；typed 表示第一条消息要等它启动后再打字进去。 */
 function buildLaunch(st, s, firstText) {
   const bot = roster().find((b) => b.id === s.bot);
   const cfg = botConfig(st, s.bot);
+  // 用哪个 CLI 也是每次启动终端时按当时的设置来；已经开着的终端不受影响。
+  const agent = agentOf(st, cfg.agent) ?? agentOf(st, 'claude');
+  const place = launchPlace(st, s, cfg, agent);
+  s.hooks = agent.hooks;
+  s.reply = agent.reply;
   const dir = runDir(s.id);
   const ticket = s.ticket ? st.tickets[s.ticket] : null;
   const project = st.projects[s.project] ?? null;
@@ -82,12 +134,16 @@ function buildLaunch(st, s, firstText) {
     need: need ? { ref: needRef(st, need), title: need.title } : null,
     project: bot.role === 'primary' ? null : project,
     memory: memoryFor(st, bot, s.project),
+    workspace: place.workspace,
+    reply: agent.reply,
   });
-  fs.writeFileSync(path.join(dir, 'prompt.md'), prompt);
-  fs.writeFileSync(path.join(dir, 'first.txt'), firstText);
+  const promptFile = path.join(dir, 'prompt.md');
+  const firstFile = path.join(dir, 'first.txt');
+  fs.writeFileSync(promptFile, prompt);
+  const projectDir = bot.role !== 'primary' && project?.dir ? project.dir : null;
   const lines = [
     '#!/bin/sh',
-    `# Herdr Bots：${bot.name} 的会话 ${s.id}${ticket ? `（任务 ${ticket.id}）` : ''}`,
+    `# Herdr Bots：${bot.name} 的会话 ${s.id}${ticket ? `（任务 ${ticket.id}）` : ''}，CLI：${agent.name}`,
     'if [ -z "$HB_LOGIN" ]; then',
     '  case "$(basename "${SHELL:-}")" in',
     '    zsh|bash|fish)',
@@ -95,42 +151,91 @@ function buildLaunch(st, s, firstText) {
     `      exec "$SHELL" -l -c 'exec /bin/sh "$HB_LAUNCH"' ;;`,
     '  esac',
     'fi',
-    `export HB_SESSION=${q(s.id)} HB_HOME=${q(dataDir())} HB_BIN=${q(binDir())}`,
-    ...(process.env.HC_SESSION ? [`export HC_SESSION=${q(process.env.HC_SESSION)}`] : []),
+    `export HB_SESSION=${q(s.id)} HB_HOME=${q(dataDir())} HB_BIN=${q(binDir())} HB_AGENT=${q(agent.id)}`,
+    ...(place.workspace ? [`export HB_WORKSPACE=${q(place.workspace)}`] : []),
+    ...(projectDir ? [`export HB_PROJECT_DIR=${q(projectDir)}`] : []),
     'export PATH="$HB_BIN:$PATH"',
-    `cd ${q(s.cwd)} 2>/dev/null || true`,
+    `cd ${q(place.dir)} 2>/dev/null || true`,
   ];
-  if (cfg.agent === 'codex') {
-    const codex = which('codex');
-    if (!codex) throw new Error('找不到 codex 命令');
-    const notify = JSON.stringify(['/bin/sh', path.join(binDir(), 'hb'), 'hook', 'codex-notify']);
-    fs.writeFileSync(path.join(dir, 'first.txt'), `下面是你在这个会话里的角色和协作规则，先读完再处理后面的消息。\n\n${prompt}\n\n---\n\n${firstText}`);
-    const args = ['--no-daemon', '-c', q(`notify=${notify}`)];
-    if (cfg.model) args.push('-m', q(cfg.model));
-    if (cfg.permission === 'bypass') args.push('--dangerously-bypass-approvals-and-sandbox');
-    lines.push(`exec ${q(codex)} ${args.join(' ')} "$(cat ${q(path.join(dir, 'first.txt'))})"`);
+
+  // 启动命令：程序用绝对路径（终端里的 PATH 未必和这里一样），后面跟着设置里给它配的参数。
+  let command;
+  if (agent.line && needsShell(agent.line)) {
+    command = agent.line;
   } else {
-    const claude = which('claude');
-    if (!claude) throw new Error('找不到 claude 命令（Claude Code）');
-    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(claudeSettings(), null, 1));
-    const args = ['--settings', q(path.join(dir, 'settings.json')), '--append-system-prompt', `"$(cat ${q(path.join(dir, 'prompt.md'))})"`];
+    const argv = [...(agent.run ?? splitLine(agent.line))];
+    // Codex 在 Herdr 的终端里要自己占着这个终端跑，不交给后台进程。
+    if (agent.kind === 'codex' && !argv.includes('--no-daemon')) argv.push('--no-daemon');
+    const program = which(argv[0]);
+    if (!program) throw new Error(`找不到 ${argv[0]} 命令（${agent.name}）`);
+    command = `exec ${[program, ...argv.slice(1)].map(q).join(' ')}`;
+  }
+  const first = `"$(cat ${q(firstFile)})"`;
+  const withRules = `下面是你在这个会话里的角色和协作规则，先读完再处理后面的消息。\n\n${prompt}\n\n---\n\n${firstText}`;
+  // 接不上原来的对话时（终端重启过，而这个 CLI 没法恢复）：告诉它从哪里捡起来。
+  const lost = (resumed) => (s.turns > 0 && !resumed
+    ? `[hb note] 这个会话的终端重新启动过，之前的对话已经不在了。${ticket ? `先用 \`hb tasks ${ticket.id}\` 看这个任务和已有的汇报，再` : '请'}接着处理下面的消息。\n\n`
+    : '');
+  let typed = false;
+  if (agent.kind === 'claude') {
+    const edits = cfg.permission === 'acceptEdits' || (cfg.permission === 'default' && claudeDefaultMode() === 'acceptEdits');
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify(claudeSettings({ projectDir: place.workspace ? projectDir : null, edits }), null, 1));
+    const args = ['--settings', q(path.join(dir, 'settings.json')), '--append-system-prompt', `"$(cat ${q(promptFile)})"`];
     if (cfg.model) args.push('--model', q(cfg.model));
     if (cfg.permission === 'acceptEdits') args.push('--permission-mode', 'acceptEdits');
     if (cfg.permission === 'bypass') args.push('--dangerously-skip-permissions');
-    if (s.claudeId && s.turns > 0) args.push('--resume', q(s.claudeId));
-    lines.push(`exec ${q(claude)} ${args.join(' ')} "$(cat ${q(path.join(dir, 'first.txt'))})"`);
+    const resumed = Boolean(s.claudeId && s.turns > 0);
+    if (resumed) args.push('--resume', q(s.claudeId));
+    fs.writeFileSync(firstFile, lost(resumed) + firstText);
+    lines.push(`${command} ${args.join(' ')} ${first}`);
+  } else if (agent.kind === 'codex') {
+    const notify = JSON.stringify(['/bin/sh', path.join(binDir(), 'hb'), 'hook', 'codex-notify']);
+    const args = ['-c', q(`notify=${notify}`)];
+    if (cfg.model) args.push('-m', q(cfg.model));
+    if (cfg.permission === 'bypass') args.push('--dangerously-bypass-approvals-and-sandbox');
+    const resumed = Boolean(s.agentSession && s.turns > 0);
+    // 沙箱模式下也要能写项目目录，hb 要能写自己的数据目录。恢复对话时不能再给（codex resume 不收），原来给过的还在。
+    if (!resumed) for (const extra of [place.workspace ? projectDir : null, dataDir()]) if (extra && extra !== '/') args.push('--add-dir', q(extra));
+    fs.writeFileSync(firstFile, resumed ? firstText : lost(false) + withRules);
+    lines.push(resumed ? `${command} resume ${args.join(' ')} ${q(s.agentSession)} ${first}` : `${command} ${args.join(' ')} ${first}`);
+  } else if (agent.kind === 'pi') {
+    // pi 的会话按目录存：自己定一个会话 id，重启终端时用同一个 id 就接上了。
+    const resumed = Boolean(s.agentSession && s.turns > 0);
+    s.agentSession ??= randomUUID();
+    const args = ['--append-system-prompt', q(promptFile), '--session-id', q(s.agentSession)];
+    if (cfg.model) args.push('--model', q(cfg.model));
+    fs.writeFileSync(firstFile, lost(resumed) + firstText);
+    lines.push(`${command} ${args.join(' ')} ${first}`);
+  } else if (agent.kind === 'opencode') {
+    const args = [];
+    if (cfg.model) args.push('-m', q(cfg.model));
+    const config = place.workspace && projectDir && projectDir !== '/' ? opencodeConfig(projectDir) : null;
+    if (config) lines.push(`export OPENCODE_CONFIG_CONTENT=${q(config)}`);
+    fs.writeFileSync(firstFile, lost(false) + withRules);
+    lines.push(`${command} ${args.join(' ')} --prompt ${first}`);
+  } else {
+    // 通用：启动命令原样运行，等它起来以后再把第一条消息打字进去（见 settle）。
+    typed = true;
+    fs.writeFileSync(firstFile, firstText);
+    lines.push(command);
   }
+  // 打字送第一条消息的 CLI：发的时候在前面加一句，让它先读角色和规则。
+  s.briefed = !typed;
+  s.relaunched = typed && s.turns > 0;
   const script = path.join(dir, 'launch.sh');
   fs.writeFileSync(script, `${lines.join('\n')}\n`, { mode: 0o755 });
   const parent = st.sessions[s.parentSession]?.terminal ?? null;
-  const argv = ['run', '--bg', '--json', '--name', `hb-${s.bot}-${s.id}`.slice(0, 32), '--cwd', s.cwd, '--no-notify',
-    '--label', 'hb=1', '--label', `hb.session=${s.id}`, '--label', `hb.bot=${s.bot}`, '--label', `hb.kind=${s.kind}`];
+  const argv = ['run', '--bg', '--json', '--name', `hb-${s.bot}-${s.id}`.slice(0, 32), '--cwd', place.dir, '--no-notify',
+    '--label', 'hb=1', '--label', `hb.session=${s.id}`, '--label', `hb.bot=${s.bot}`, '--label', `hb.kind=${s.kind}`, '--label', `hb.agent=${agent.id}`];
   if (ticket) argv.push('--label', `hb.ticket=${ticket.id}`);
   if (parent) argv.push('--parent', parent, '--outlive-parent');
   else argv.push('--no-parent');
   argv.push('--', '/bin/sh', script);
-  return argv;
+  return { argv, typed };
 }
+
+/** 通用 CLI 的第一条消息前面加的话：角色和规则太长，不适合打字进去，让它自己读。 */
+const POINTER = '先运行 `hb brief`，读完你在这个会话里的角色和协作规则（必须先读；找不到 hb 时用 "$HB_BIN/hb"），然后处理下面的消息。\n\n';
 
 const noteText = (notes) => (notes.length ? `${notes.map((n) => `[hb note] ${n}`).join('\n')}\n\n` : '');
 
@@ -144,7 +249,7 @@ export function flush() {
     const r = flushOnce();
     total.jobs += r.jobs;
     total.errors.push(...(r.errors ?? []));
-    if (!r.jobs || r.errors?.length) break;
+    if (!r.jobs || r.errors?.length || r.retry) break;
   }
   return total;
 }
@@ -163,6 +268,7 @@ function flushOnce() {
       if (!unsent.length) continue;
       if (s.lease && now() - s.lease < LEASE_MS) continue;
       if (!s.terminal) {
+        if (s.crashedAt && now() - s.crashedAt < RETRY_MS && !unsent.some((i) => i.at > s.crashedAt)) continue;
         if (s.kind === 'ticket') {
           const t = st.tickets[s.ticket];
           if (!t || t.ended) continue;
@@ -170,17 +276,22 @@ function flushOnce() {
         }
         const notes = s.notes.splice(0);
         try {
-          const argv = buildLaunch(st, s, noteText(notes) + unsent[0].text);
+          const text = noteText(notes) + unsent[0].text;
+          const { argv, typed } = buildLaunch(st, s, text);
           s.lease = now();
-          out.push({ type: 'start', session: s.id, item: unsent[0].id, argv, notes });
+          out.push({ type: 'start', session: s.id, item: unsent[0].id, argv, notes, typed, hooks: s.hooks !== false, text });
         } catch (error) {
           s.notes.unshift(...notes);
           s.error = String(error.message);
           log('launch failed', s.id, s.error);
         }
-      } else if (s.ready && !s.outbox.some((i) => i.launch && i.sentAt && !i.deliveredAt)) {
+      } else if (s.ready && (s.hooks !== false || !s.busy) && !s.outbox.some((i) => i.launch && i.sentAt && !i.deliveredAt)) {
+        // 没有钩子的 CLI 忙的时候先不打字进去（不知道它会不会排队）：等它这一轮交了话再发。
         s.lease = now();
-        out.push({ type: 'send', session: s.id, terminal: s.terminal, items: unsent.map((i) => ({ id: i.id, text: i.text })), notes: s.notes.splice(0) });
+        const lead = s.hooks === false && s.briefed === false
+          ? POINTER + (s.relaunched ? '[hb note] 这个会话的终端重新启动过，之前的对话已经不在了：先用 `hb tasks` 看看做到哪一步，再接着处理。\n\n' : '')
+          : '';
+        out.push({ type: 'send', session: s.id, terminal: s.terminal, items: unsent.map((i) => ({ id: i.id, text: i.text })), notes: s.notes.splice(0), hooks: s.hooks !== false, lead });
       }
     }
     return out;
@@ -190,28 +301,33 @@ function flushOnce() {
   const results = [];
   for (const job of jobs) {
     if (job.type === 'kill') { hc(['kill', job.terminal]); hc(['rm', job.terminal]); continue; }
-    if (job.type === 'interrupt') { hc(['keys', job.terminal, 'escape']); continue; }
+    if (job.type === 'interrupt') { hc(['interrupt', job.terminal, '--timeout', '2'], { timeout: 8000 }); continue; }
     if (job.type === 'start') {
       const r = hc(job.argv);
       let address = null;
       try { address = JSON.parse(r.stdout).address ?? null; } catch {}
-      if (!address) log('hc run failed', job.session, r.stderr.trim() || r.stdout.trim());
-      results.push({ ...job, address, error: address ? null : (r.stderr.trim() || r.stdout.trim() || 'hc run 失败').slice(0, 300) });
+      const failed = address ? null : hcError(r, 'hc run 失败').message;
+      if (failed) log('hc run failed', job.session, failed);
+      results.push({ ...job, address, error: failed });
       continue;
     }
     if (job.type === 'send') {
       const sent = [];
       let error = null;
       for (const [i, item] of job.items.entries()) {
-        const r = hc(['send', job.terminal, (i === 0 ? noteText(job.notes) : '') + item.text], { timeout: 12000 });
-        if (r.code !== 0) { error = (r.stderr.trim() || r.stdout.trim() || 'hc send 失败').slice(0, 300); break; }
+        const text = (i === 0 ? job.lead + noteText(job.notes) : '') + item.text;
+        const r = hc(['send', job.terminal, text], { timeout: 12000 });
+        if (r.code !== 0) { error = hcError(r, 'hc send 失败'); break; }
         sent.push(item.id);
+        (job.texts ??= []).push(text);
       }
-      if (error) log('hc send failed', job.session, error);
-      results.push({ ...job, sent, error });
+      if (error) log('hc send failed', job.session, error.message);
+      // 终端还在启动之类的「现在不行」：不算错误，下一次再发。
+      results.push({ ...job, sent, error: error && !error.transient ? error.message : null, retry: Boolean(error?.transient) });
     }
   }
 
+  const settling = [];
   mutate((st) => {
     for (const r of results) {
       const s = st.sessions[r.session];
@@ -224,18 +340,94 @@ function flushOnce() {
         s.ready = false;
         s.startedAt = now();
         s.lostAt = null;
-        const item = s.outbox.find((i) => i.id === r.item);
-        if (item) { item.sentAt = now(); item.launch = true; }
+        s.nudged = false;
         const t = s.kind === 'ticket' ? st.tickets[s.ticket] : null;
         if (t) { t.startedAt ??= now(); t.lastEventAt = now(); t.stalledAt = null; }
+        if (r.typed) {
+          // 第一条消息还没发：等 CLI 起来（settle），再走普通的发送。
+          s.notes.unshift(...r.notes);
+          settling.push(s.id);
+          continue;
+        }
+        const item = s.outbox.find((i) => i.id === r.item);
+        if (item) { item.sentAt = now(); item.launch = true; }
+        // 没有钩子告诉我们消息送到了：作为启动参数交出去就算送到，这一轮开始。
+        if (!r.hooks) { s.ready = true; onPrompt(st, { session: s.id, prompt: r.text }); }
       } else if (r.type === 'send') {
-        for (const item of s.outbox) if (r.sent.includes(item.id)) item.sentAt = now();
+        for (const item of s.outbox) {
+          if (!r.sent.includes(item.id)) continue;
+          item.sentAt = now();
+          // 新的一轮（不是提醒本身）：忘了交话的提醒可以再发一次。
+          if (!item.nudge) s.nudged = false;
+        }
         if (!r.sent.length) s.notes.unshift(...r.notes);
         s.error = r.error ?? null;
+        if (!r.hooks && r.sent.length) { s.briefed = true; onPrompt(st, { session: s.id, prompt: (r.texts ?? []).join('\n') }); }
       }
     }
   });
-  return { jobs: jobs.length, errors: results.filter((r) => r.error).map((r) => r.error) };
+  for (const id of settling) settleLater(id);
+  return { jobs: jobs.length, errors: results.filter((r) => r.error).map((r) => r.error), retry: results.some((r) => r.retry) };
+}
+
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** 屏幕上像是在等人确认（信任目录、登录、同意条款）：这时候不能往里打字，回车会替用户做了选择。 */
+const CONFIRM = /trust|信任|do you want|allow|permission|\(y\/n\)|\[y\/n\]|yes\/no|press enter|continue\?|sign in|log ?in|登录|授权|同意|accept|agree/i;
+
+/**
+ * 打字送第一条消息的 CLI 启动后，等它能收消息了再把排队的消息发进去：
+ * 上报状态的（hc 看得到 idle）等到空闲；不上报的等几秒，再看一眼屏幕。
+ * 屏幕上像是在等人确认时不发，会话显示成「等你处理」，用户在终端里处理完，下一次对账接着来。
+ */
+export function settle(sessionId) {
+  const wait = Number(process.env.HB_SETTLE_MS ?? 8000);
+  const began = now();
+  let waiting = null;
+  for (;;) {
+    const s = load().sessions[sessionId];
+    if (!s || !s.terminal || s.ended) return { ready: false };
+    if (s.ready) break;
+    let info = null;
+    try { info = JSON.parse(hc(['get', s.terminal, '--json'], { timeout: 6000 }).stdout); } catch {}
+    if (info?.state === 'finished') return { ready: false };
+    const state = (typeof info?.status === 'string' ? info.status : info?.status?.state) ?? null;
+    if (state === 'idle' || state === 'done') break;
+    if (state === 'blocked') return { ready: false };
+    if (!state && now() - (s.startedAt ?? began) >= wait) {
+      const screen = hc(['read', s.terminal, '--lines', '40'], { timeout: 6000 }).stdout;
+      if (CONFIRM.test(screen)) waiting = '终端里像是在等你确认：打开终端看一下';
+      break;
+    }
+    if (now() - began > 60000) return { ready: false };
+    pause(wait > 0 ? 700 : 5);
+  }
+  mutate((st) => {
+    const s = st.sessions[sessionId];
+    if (!s?.terminal) return;
+    if (waiting) s.blocked = { msg: waiting, at: s.blocked?.at ?? now(), screen: true };
+    else { s.ready = true; if (s.blocked?.screen) s.blocked = null; }
+  });
+  if (waiting) return { ready: false, waiting };
+  // hc 自己也会拦：终端的输出还没稳定时不让打字。隔一会儿再试，最多半分钟。
+  for (let tries = 0; ; tries++) {
+    flush();
+    const s = load().sessions[sessionId];
+    if (!s?.terminal || !s.outbox.some((i) => !i.sentAt) || tries >= 12) break;
+    pause(wait > 0 ? 2500 : 5);
+  }
+  return { ready: true };
+}
+
+function settleLater(sessionId) {
+  if (process.env.HB_SYNC_FLUSH) { settle(sessionId); return; }
+  try {
+    spawn(process.execPath, [path.join(engineDir(), 'cli.mjs'), 'settle', sessionId], { detached: true, stdio: 'ignore' }).unref();
+  } catch (error) {
+    log('settleLater failed', String(error.message));
+  }
 }
 
 /** 定期对账：终端还在不在、是不是在等批准、有没有任务停下来没汇报；然后把能做的做掉。 */
@@ -243,14 +435,30 @@ export function tick() {
   // 示例数据（scripts/make-demo.mjs --keep）里没有真实终端：不对账。
   if (fs.existsSync(path.join(dataDir(), 'frozen'))) return { jobs: 0, frozen: true };
   const terminals = hcList();
-  mutate((st) => {
+  if (terminals) {
+    // 列表里只有活着的终端。会话的终端不在里面时再单独问一次：它是怎么退出的、活了多久。
+    const listed = new Set(terminals.map((t) => t.address));
+    for (const s of Object.values(load().sessions)) {
+      if (!s.terminal || listed.has(s.terminal)) continue;
+      try {
+        const info = JSON.parse(hc(['get', s.terminal, '--json'], { timeout: 6000 }).stdout);
+        if (info?.address) terminals.push({ address: info.address, state: info.state, status: info.status, exit_code: info.exit_code, created_ms: info.created_ms, finished_ms: info.finished_ms });
+      } catch {}
+    }
+  }
+  const unsettled = mutate((st) => {
+    // 工作空间先建好：面板里能打开它，用户也可以提前在里面把 CLI 的信任确认做掉。
+    if (st.config.home !== 'project') { try { ensureWorkspace(st); } catch (error) { log('workspace failed', String(error.message)); } }
     reconcile(st, terminals);
     for (const t of Object.values(st.tickets)) {
       if (!t.ended || now() - t.ended.at < KEEP_DONE_MS) continue;
       const s = st.sessions[t.session];
       if (s?.terminal && !s.busy) { (st.fx ??= []).push({ type: 'kill', terminal: s.terminal }); s.terminal = null; s.ready = false; }
     }
+    // 启动了但第一条消息还没发进去的（等确认，或者负责等它的进程没了）：再看一次。
+    return Object.values(st.sessions).filter((s) => s.terminal && !s.ended && s.hooks === false && !s.ready && now() - (s.startedAt ?? 0) > 15000).map((s) => s.id);
   });
+  for (const id of unsettled) settle(id);
   return flush();
 }
 
@@ -270,6 +478,7 @@ export function shutdown() {
       s.ready = false;
       s.busy = false;
       s.blocked = null;
+      s.briefed = false;
       for (const item of s.outbox) if (!item.deliveredAt) { item.sentAt = null; item.launch = false; }
     }
   });
@@ -288,16 +497,21 @@ export function flushLater() {
 
 export function doctor() {
   const problems = [];
+  const st = load();
   const hcBin = which('hc');
-  const claude = which('claude');
-  const codex = which('codex');
   if (!hcBin) problems.push('找不到 hc（herdr-core）：Herdr app 会自带，确认它在 ~/.local/bin。');
-  if (!claude) problems.push('找不到 claude（Claude Code）：bot 默认用它。');
+  const agents = listAgents(st).map((a) => {
+    const def = agentOf(st, a.id);
+    const program = agentProgram(def);
+    return { id: a.id, name: a.name, path: needsShell(program) ? program : which(program), users: roster().filter((b) => botConfig(st, b.id).agent === a.id).map((b) => b.handle) };
+  });
+  for (const a of agents) if (!a.path && a.users.length) problems.push(`找不到 ${a.name} 的命令，但这些 bot 设成了用它：${a.users.map((h) => `@${h}`).join(' ')}。`);
   let core = null;
   if (hcBin) {
     const r = hc(['server', 'status', '--json'], { timeout: 8000 });
     try { core = JSON.parse(r.stdout).version ?? null; } catch {}
     if (!core) problems.push('herdr-core 没有响应。');
   }
-  return { ok: problems.length === 0, problems, node: process.version, hc: hcBin, core, claude, codex, data: dataDir() };
+  const home = st.config.home === 'project' ? 'project' : 'workspace';
+  return { ok: problems.length === 0, problems, node: process.version, hc: hcBin, core, agents, default: botConfig(st, 'atlas').agent, home, workspace: workspaceDir(st), data: dataDir() };
 }

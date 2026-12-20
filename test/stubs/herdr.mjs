@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 export const world = globalThis.__herdr ??= {
   appHome: '', home: '', spaces: [], terminals: [], layout: { id: 'root', children: [] }, props: {},
-  runs: [], notices: [], shared: {}, commands: [], waiters: [],
+  runs: [], notices: [], shared: {}, commands: [], waiters: [], known: [], picked: null,
 };
 
 export function exec(cmd, args = [], options = {}) {
@@ -31,6 +31,8 @@ export const notify = (n) => { world.notices.push(n); return 'n1'; };
 export const setBadge = () => null;
 export const shared = (key) => world.shared[key];
 export const setShared = (key, value) => { world.shared[key] = value; return null; };
+export const knownAgents = async () => world.known;
+export const pickFolder = async () => world.picked;
 export const readTextFile = async (path) => { try { return fs.readFileSync(path, 'utf8'); } catch { return null; } };
 /** 测试里不等文件变化：界面每次操作后自己会刷新。 */
 export const watchFolder = () => new Promise(() => {});

@@ -23,7 +23,11 @@ const PROJECT = path.join(tmp, 'orbit-app');
 
 fs.mkdirSync(PROJECT, { recursive: true });
 fs.writeFileSync(path.join(tmp, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-fs.writeFileSync(path.join(tmp, 'hc'), `#!/bin/sh
+// 别的 CLI：假的可执行文件放进 PATH，不依赖这台机器上装了什么。
+const BIN = path.join(tmp, 'bin');
+fs.mkdirSync(BIN, { recursive: true });
+for (const name of ['codex', 'pi', 'gemini', 'aider']) fs.writeFileSync(path.join(BIN, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+process.env.PATH = `${BIN}:${process.env.PATH}`;fs.writeFileSync(path.join(tmp, 'hc'), `#!/bin/sh
 calls=${JSON.stringify(CALLS)}
 n=$(grep -c '"run"' "$calls" 2>/dev/null || true)
 printf '%s\\n' "$(printf '%s\\037' "$@")" >> "$calls.raw"
@@ -33,13 +37,20 @@ case "$1" in
   *) echo '{}' ;;
 esac
 `, { mode: 0o755 });
-Object.assign(process.env, { HB_HOME: HOME, HB_HC: path.join(tmp, 'hc'), HB_CLAUDE: path.join(tmp, 'claude'), HB_SYNC_FLUSH: '1', HB_NODE: process.execPath });
+Object.assign(process.env, { HB_HOME: HOME, HB_HC: path.join(tmp, 'hc'), HB_CLAUDE: path.join(tmp, 'claude'), HB_SYNC_FLUSH: '1', HB_SETTLE_MS: '0', HB_NODE: process.execPath });
 delete process.env.HB_SESSION;
+delete process.env.HB_WORKSPACE;
 
 world.appHome = ROOT;
 world.home = tmp;
 world.spaces = [{ id: 'sp1', name: 'orbit-app', folder: PROJECT, active: true, machine: null }];
 world.layout = { id: 'root', children: [{ id: 'bots-panel', hidden: false }] };
+// Herdr 认识的 agent：装了的才列出来；专门适配的不重复列。
+world.known = [
+  { key: 'claude', name: 'Claude Code', run: ['claude'], installed: true },
+  { key: 'gemini', name: 'Gemini CLI', run: ['gemini'], installed: true },
+  { key: 'amp', name: 'Amp', run: ['amp'], installed: false },
+];
 
 // ---- 假的 cx 和等待 ----
 const failures = [];
@@ -243,6 +254,59 @@ test('团队：开场白、设置、记忆；聊天：新话题、打开终端',
   shows(/团队记忆[\s\S]*用户喜欢简短的中文汇报/);
   await click(`note-del-${note.id}`);
   assert.equal(state().notes.length, 0);
+
+  // 用哪个 CLI：专门适配的、Herdr 认识并且装了的，都能直接选；没装的不列。
+  shows(/用哪个 CLI[\s\S]*Claude Code[\s\S]*Codex[\s\S]*Pi[\s\S]*Gemini CLI/);
+  assert.equal(find(draw(), 'cfg-agent-global-amp'), null);
+  await click('cfg-agent-global-codex');
+  assert.equal(state().config.agent, 'codex');
+  await click('cfg-agent-global-gemini');
+  assert.equal(state().config.agent, 'gemini');
+  assert.deepEqual(state().config.agents.gemini, { name: 'Gemini CLI', run: ['gemini'] });
+  // 自己写一行命令：加进列表并选中；能再拿掉。
+  v.agentInput.set_value('aider --no-auto-commits');
+  v.agentInput.emit('submit', {}, cx);
+  await settle(PARKED);
+  assert.equal(state().config.agent, 'aider');
+  assert.equal(state().config.agents.aider.line, 'aider --no-auto-commits');
+  assert.ok(find(draw(), 'cfg-agent-global-aider'));
+  await click('cfg-agent-forget-aider');
+  assert.equal(state().config.agent, 'claude');
+  assert.equal(find(draw(), 'cfg-agent-global-aider'), null);
+  // 第一个词是专门适配的 CLI：当作给它换启动命令；可以恢复默认。
+  v.agentInput.set_value('codex -m gpt-x');
+  v.agentInput.emit('submit', {}, cx);
+  await settle(PARKED);
+  assert.deepEqual(state().config.agents.codex, { run: ['codex', '-m', 'gpt-x'] });
+  assert.equal(state().config.agent, 'codex');
+  shows(/Codex（改过启动命令）/);
+  await click('cfg-agent-forget-codex');
+  assert.equal(state().config.agents.codex, undefined);
+  assert.equal(state().config.agent, 'codex');
+  await click('cfg-agent-global-claude');
+  // 给某个 bot 单独指定，再改回默认。
+  await click('cfg-perbot');
+  await click('cfg-agent-builder-pi');
+  assert.equal(state().config.bots.builder.agent, 'pi');
+  shows(/Builder 开发[\s\S]*负责人[\s\S]*Pi/);
+  await click('cfg-agent-builder-default');
+  assert.equal(state().config.bots.builder.agent, undefined);
+  await click('cfg-perbot');
+
+  // 终端开在哪：默认是固定工作空间；可以换目录，也可以改回项目目录。
+  shows(new RegExp(`终端开在哪[\\s\\S]*固定工作空间[\\s\\S]*${HOME}-workspace`));
+  world.picked = path.join(tmp, 'office');
+  await click('cfg-workspace-pick');
+  assert.equal(state().config.workspace, path.join(tmp, 'office'));
+  assert.equal(v.snap.workspace, path.join(tmp, 'office'));
+  world.picked = null;
+  await click('cfg-workspace-pick');
+  assert.equal(state().config.workspace, path.join(tmp, 'office'));
+  await click('cfg-home-project');
+  assert.equal(state().config.home, 'project');
+  assert.equal(find(draw(), 'cfg-workspace-pick'), null);
+  await click('cfg-home-workspace');
+  assert.equal(state().config.home, 'workspace');
 
   await click('team-kick-content');
   assert.equal(v.tab, 'chat');

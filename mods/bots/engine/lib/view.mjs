@@ -3,7 +3,8 @@
  * 只读文件，不调用 hc；终端的实时状态由面板自己从 Herdr 读。
  */
 import fs from 'node:fs';
-import { load, readChat, readActivity, dataDir } from './store.mjs';
+import { load, readChat, readActivity, dataDir, workspaceDir } from './store.mjs';
+import { listAgents, agentOf } from './agents.mjs';
 import { TEAMS, roster } from './teams.mjs';
 import { clip } from './prompt.mjs';
 import { ticketStage, needStatus, needRef, pendingAsks, blockedHomes, childrenOf, rootHome, botConfig, stageText, statusText } from './core.mjs';
@@ -41,7 +42,7 @@ export function snapshot({ chat, tail = 200 } = {}) {
   const st = load();
   const asks = pendingAsks(st);
   const sessionView = (s) => s && {
-    id: s.id, kind: s.kind, bot: s.bot, ticket: s.ticket ?? null, terminal: s.terminal, cwd: s.cwd, project: s.project,
+    id: s.id, kind: s.kind, bot: s.bot, ticket: s.ticket ?? null, terminal: s.terminal, cwd: s.cwd, project: s.project, agent: s.agent ?? null,
     busy: Boolean(s.busy), blocked: s.blocked?.msg ?? null, error: s.error ?? null, ended: Boolean(s.ended), turns: s.turns,
     queued: s.outbox.filter((i) => !i.deliveredAt).length, activity: activityOf(s), started: Boolean(s.terminal || s.turns),
   };
@@ -89,7 +90,8 @@ export function snapshot({ chat, tail = 200 } = {}) {
     const last = lastOf(messages);
     return {
       id: b.id, handle: b.handle, name: b.name, role: b.role, team: b.team, lead: b.lead, color: b.color, bio: b.bio, persona: b.persona,
-      config: botConfig(st, b.id), home: sessionView(home), homes: homes.map(sessionView), sessions: live.map((s) => s.id),
+      config: botConfig(st, b.id), agentName: agentOf(st, botConfig(st, b.id).agent)?.name ?? '', own: st.config.bots?.[b.id] ?? {},
+      home: sessionView(home), homes: homes.map(sessionView), sessions: live.map((s) => s.id),
       state: live.some((s) => s.blocked) ? 'blocked' : busy.length ? 'working' : 'idle',
       activity: busy.map(activityOf).find((a) => a?.text) ?? (busy.length ? activityOf(busy[0]) : null),
       working: work.filter((s) => s.busy).length, openTickets: work.length,
@@ -99,6 +101,8 @@ export function snapshot({ chat, tail = 200 } = {}) {
 
   const out = {
     ok: true, at: Date.now(), data: dataDir(), config: st.config,
+    // 可选的 CLI（专门适配的和设置里加的），以及 bot 的终端开在哪。
+    agents: listAgents(st), home: st.config.home === 'project' ? 'project' : 'workspace', workspace: workspaceDir(st),
     teams: TEAMS.map((t) => ({ id: t.id, name: t.name, color: t.color, lead: t.lead, tagline: t.tagline, description: t.description, kickoff: t.kickoff, members: t.bots.map((b) => b.id) })),
     bots, needs, tickets: tickets.sort((a, b) => b.updatedAt - a.updatedAt),
     asks: asks.map((a) => {

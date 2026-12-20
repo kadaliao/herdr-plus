@@ -8,6 +8,7 @@ import path from 'node:path';
 import { appendChat } from './store.mjs';
 import { roster, findBot, teamOf, leadOf, namesBot } from './teams.mjs';
 import { header, headerIds, clip, isNoReply } from './prompt.mjs';
+import { agentOf, registerAgent, BUILTIN } from './agents.mjs';
 
 /** 给调用者（bot 或用户）看的错误：原样打印，不带堆栈。 */
 export class UserError extends Error {}
@@ -15,6 +16,8 @@ export class UserError extends Error {}
 const now = () => Date.now();
 const botById = (id) => roster().find((b) => b.id === id) ?? null;
 const STALL_MS = 10 * 60 * 1000;
+/** 不上报状态的 CLI：这么久没有任何动静（没交答复、没用过 hb），就当这一轮已经停了。 */
+const QUIET_MS = 15 * 60 * 1000;
 
 // ---------- 基础 ----------
 
@@ -407,6 +410,7 @@ export function onSessionStart(st, { session, claudeId, transcript }) {
   const s = st.sessions[session];
   if (!s) return;
   s.ready = true;
+  s.crashedAt = null;
   if (claudeId) s.claudeId = claudeId;
   if (transcript) s.transcript = transcript;
 }
@@ -463,13 +467,19 @@ function routeReport(st, t, report) {
   if (rs && !rs.ended) rs.notes.push(`@${worker.handle} 已把任务 ${t.id}「${clip(t.title, 40)}」的结果直接答复给用户：${clip(report.text, 300)}`);
 }
 
-/** 一轮结束：聊天会话的最后一段话是答复，任务会话的最后一段话是汇报。 */
-export function onStop(st, { session, text }) {
+/**
+ * 一轮结束：聊天会话的最后一段话是答复，任务会话的最后一段话是汇报。
+ * auto：CLI 自己报告的（钩子、notify）。这一轮 bot 已经用 hb reply 交过话时，不再重复一遍。
+ */
+export function onStop(st, { session, text, auto = false }) {
   const s = st.sessions[session];
   if (!s) return;
+  const replied = auto && (s.repliedAt ?? 0) >= (s.lastPromptAt ?? 0) && (s.repliedAt ?? 0) > 0;
+  s.crashedAt = null;
   s.busy = false;
   s.lastStopAt = now();
   s.blocked = null;
+  if (replied) return;
   const files = s.presented.splice(0);
   const body = String(text ?? '').trim();
   const quiet = !body || isNoReply(body);
@@ -496,6 +506,26 @@ export function onStop(st, { session, text }) {
   if (status !== 'done') return;
   t.ended = { at: now(), by: 'worker', outcome: 'done' };
   routeReport(st, t, report);
+}
+
+/** bot 用 `hb reply` 交上来的话：任何 CLI 都可以用，不会自动交话的 CLI 必须用。 */
+export function onReply(st, { session, text }) {
+  const s = st.sessions[session];
+  if (!s) throw new UserError('这个命令要在 bot 的会话里运行（没有 HB_SESSION）。');
+  const body = String(text ?? '').trim();
+  if (!body) throw new UserError(`答复是空的：正文走 heredoc（hb reply <<'EOF' … EOF）；没什么可说时用 hb reply NO_REPLY。`);
+  s.ready = true;
+  s.nudged = false;
+  s.lastSeenAt = now();
+  onStop(st, { session, text: body });
+  s.repliedAt = now();
+  return { ok: true, kind: s.kind };
+}
+
+/** bot 在自己的会话里用了 hb：说明它还活着、在干活。 */
+export function touch(st, session) {
+  const s = st.sessions[session];
+  if (s) s.lastSeenAt = now();
 }
 
 export function onSessionEnd(st, { session }) {
@@ -639,26 +669,65 @@ export function memoryFor(st, bot, projectId) {
 
 // ---------- 设置 ----------
 
-export function configSet(st, { target, key, value }) {
-  const allowed = { agent: ['claude', 'codex'], permission: ['default', 'acceptEdits', 'bypass'] };
-  if (!['agent', 'model', 'permission', 'maxWorking'].includes(key)) throw new UserError(`不认识的设置 ${key}`);
+/**
+ * 改设置。target 是 global 或某个 bot。
+ * agent：任何 CLI 都行。专门适配的（claude / codex / pi / opencode）直接写名字；别的带上启动命令
+ * （run：参数数组，面板从 Herdr 的 knownAgents() 拿；line：自己写的一行命令），会记进设置里。
+ */
+export function configSet(st, { target, key, value, name, run, line }) {
+  const allowed = { permission: ['default', 'acceptEdits', 'bypass'], home: ['workspace', 'project'] };
+  const global = ['maxWorking', 'home', 'workspace'];
+  if (!['agent', 'model', 'permission', ...global].includes(key)) throw new UserError(`不认识的设置 ${key}`);
   if (allowed[key] && value && !allowed[key].includes(value)) throw new UserError(`${key} 只能是 ${allowed[key].join(' / ')}`);
-  if (target === 'global' || !target) {
-    if (key === 'maxWorking') st.config.maxWorking = Math.max(1, Math.min(8, Number(value) || 4));
-    else st.config[key] = value ?? '';
-    return { ok: true };
+  const forAll = target === 'global' || !target;
+  const bot = forAll ? null : findBot(target);
+  if (!forAll && !bot) throw new UserError(`没有叫 ${target} 的 bot`);
+  if (!forAll && global.includes(key)) throw new UserError(`${key} 是整个团队的设置：hb config global ${key} …`);
+  let val = value;
+  if (key === 'agent') {
+    if (run !== undefined || line !== undefined) {
+      try { val = registerAgent(st, { id: value, name, run, line }); } catch (error) { throw new UserError(String(error.message)); }
+    } else if (val && !agentOf(st, val)) {
+      throw new UserError(`不认识的 CLI「${val}」。专门适配的有 ${Object.keys(BUILTIN).join(' / ')}；别的用 --line 给出启动命令，例如：hb config global agent --line "gemini"`);
+    }
   }
-  const bot = findBot(target);
-  if (!bot) throw new UserError(`没有叫 ${target} 的 bot`);
+  if (key === 'workspace' && val) {
+    const dir = String(val).startsWith('~/') ? path.join(os.homedir(), String(val).slice(2)) : String(val);
+    if (!path.isAbsolute(dir)) throw new UserError('工作空间要写绝对路径');
+    val = path.resolve(dir);
+  }
+  if (forAll) {
+    if (key === 'maxWorking') st.config.maxWorking = Math.max(1, Math.min(8, Number(val) || 4));
+    else if (key === 'agent') st.config.agent = val || 'claude';
+    else if (key === 'home') st.config.home = val || 'workspace';
+    else st.config[key] = val ?? '';
+    return { ok: true, value: st.config[key] };
+  }
   st.config.bots[bot.id] ??= {};
-  if (value === '' || value === undefined || value === null) delete st.config.bots[bot.id][key];
-  else st.config.bots[bot.id][key] = value;
+  if (val === '' || val === undefined || val === null) delete st.config.bots[bot.id][key];
+  else st.config.bots[bot.id][key] = val;
+  return { ok: true, value: st.config.bots[bot.id][key] ?? '' };
+}
+
+/** 从设置里拿掉一个自己加的 CLI；正在用它的 bot 回到默认。 */
+export function agentForget(st, { id }) {
+  const key = String(id ?? '');
+  if (!st.config.agents?.[key]) throw new UserError(`设置里没有「${key}」`);
+  delete st.config.agents[key];
+  if (!agentOf(st, key)) {
+    if (st.config.agent === key) st.config.agent = 'claude';
+    for (const own of Object.values(st.config.bots ?? {})) if (own.agent === key) delete own.agent;
+  }
   return { ok: true };
 }
 
 export function botConfig(st, botId) {
   const own = st.config.bots?.[botId] ?? {};
-  return { agent: own.agent || st.config.agent || 'claude', model: own.model ?? st.config.model ?? '', permission: own.permission || st.config.permission || 'default' };
+  const fallback = agentOf(st, st.config.agent) ? st.config.agent : 'claude';
+  const agent = own.agent && agentOf(st, own.agent) ? own.agent : fallback;
+  // 模型名是各家 CLI 自己的：团队的默认模型只给用默认 CLI 的 bot，单独换了 CLI 的 bot 要单独设。
+  const model = own.model ?? (agent === fallback ? st.config.model : '') ?? '';
+  return { agent, model, permission: own.permission || st.config.permission || 'default', home: st.config.home === 'project' ? 'project' : 'workspace' };
 }
 
 // ---------- 和 herdr-core 对账 ----------
@@ -679,6 +748,26 @@ export function reconcile(st, terminals) {
       s.busy = false;
       s.blocked = null;
       s.lostAt = now();
+      s.briefed = false;
+      s.nudged = false;
+      // 一启动就退出了：多半是命令写错、没登录，或者这个 CLI 不接受给它的参数。记下来，不要一遍遍重启。
+      // hc 记得它活了多久的话按那个算；不记得就看离启动过了多久。
+      const life = term?.created_ms && term?.finished_ms ? term.finished_ms - term.created_ms : null;
+      const young = !s.ended && (life !== null ? life < 30000 : Boolean(s.startedAt) && now() - s.startedAt < 90000);
+      if (young) {
+        s.crashedAt = now();
+        const code = typeof term?.exit_code === 'number' ? `（退出码 ${term.exit_code}）` : '';
+        s.error = `${agentOf(st, s.agent)?.name ?? 'CLI'} 一启动就退出了${code}。在终端里手动运行一次看看它报什么（命令和参数在团队页的设置里）。`;
+        // 没有钩子的 CLI 在启动时就算消息送到了：其实没人看到，放回队列。
+        if (s.hooks === false && (s.lastStopAt ?? 0) < (s.lastPromptAt ?? 0)) {
+          for (const item of s.outbox) {
+            if (!item.deliveredAt || item.deliveredAt < s.startedAt) continue;
+            item.deliveredAt = null;
+            if (item.chat) patchMessage(item.chat, item.id, { pending: true });
+          }
+          s.turns = Math.max(0, s.turns - 1);
+        }
+      }
       for (const item of s.outbox) if (!item.deliveredAt) { item.sentAt = null; item.launch = false; }
       const t = s.kind === 'ticket' ? st.tickets[s.ticket] : null;
       if (t && !t.ended && t.startedAt && !s.ended && !s.outbox.some((i) => !i.deliveredAt)) { t.stalledAt = now(); t.stallReason = '终端已经退出'; }
@@ -686,9 +775,28 @@ export function reconcile(st, terminals) {
     }
     const state = (typeof term.status === 'string' ? term.status : term.status?.state) ?? null;
     if (state === 'blocked') s.blocked = { msg: BLOCKED_ZH[term.status?.msg] ?? (term.status?.msg || term.status?.kind || '需要你处理'), at: s.blocked?.at ?? now() };
-    else s.blocked = null;
-    if (state === 'working') s.busy = true;
-    else if ((state === 'done' || state === 'idle') && s.busy && now() - (s.lastPromptAt ?? 0) > 20000) s.busy = false;
+    else if (!s.blocked?.screen || s.ready) s.blocked = null;
+    const stopped = state === 'done' || state === 'idle';
+    if (s.hooks === false) {
+      // 没有钩子的 CLI：启动后什么时候能收消息、一轮什么时候结束，只能看 hc 报的状态和 bot 自己交的话。
+      // 不上报状态的，由 settle 看过屏幕以后放行（见 runtime）。
+      if (!s.ready && stopped) s.ready = true;
+      const since = Math.max(s.lastPromptAt ?? 0, s.lastSeenAt ?? 0);
+      if (s.busy && stopped && now() - (s.lastPromptAt ?? 0) > 20000) {
+        // 停下来了，但这一轮没有把话交回来：提醒一次；还是没有就不再等。
+        s.busy = false;
+        if (!s.nudged && (s.lastStopAt ?? 0) < (s.lastPromptAt ?? 0)) {
+          s.nudged = true;
+          const mid = `m${++st.seq.m}`;
+          enqueue(st, s, { id: mid, nudge: true, text: `${header(mid, { from: 'system' })}\n你上一轮结束了，但没有把话交回来，所以谁也没看到。现在用 \`hb reply\` 把这一轮的${s.kind === 'ticket' ? '汇报' : '答复'}交上来（正文走 heredoc：hb reply <<'EOF' … EOF）；确实没什么可说就运行 hb reply NO_REPLY。` });
+        }
+      } else if (s.busy && !state && now() - since > QUIET_MS) {
+        s.busy = false;
+        const t = s.kind === 'ticket' ? st.tickets[s.ticket] : null;
+        if (t && !t.ended && !t.stalledAt) { t.stalledAt = now(); t.stallReason = '很久没有动静，也没有交汇报'; }
+      } else if (state === 'working') s.busy = true;
+    } else if (state === 'working') s.busy = true;
+    else if (stopped && s.busy && now() - (s.lastPromptAt ?? 0) > 20000) s.busy = false;
     // 钩子没来得及确认的消息：终端已经在正常工作或空闲，就当送到了。
     if (state && state !== 'blocked') {
       for (const item of s.outbox) {

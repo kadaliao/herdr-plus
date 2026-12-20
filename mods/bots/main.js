@@ -3,7 +3,7 @@
 // 同一个 mod 有三种摆法：右侧面板（默认）、标签页（props.full）、标签栏上的按钮（props.part = "button"）。
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, InputState, ScrollHandle } from "gpui-base";
-import { exec, appHome, home, checking, spaces, terminals, theme, run, notify, props, window, layout, watchFolder, nextCommand, readTextFile, shared, setShared } from "herdr";
+import { exec, appHome, home, checking, spaces, terminals, theme, run, notify, props, window, layout, watchFolder, nextCommand, readTextFile, shared, setShared, knownAgents, pickFolder } from "herdr";
 import { ICON, alpha, chip, iconButton } from "./ui.js";
 import { chatTab } from "./chat.js";
 import { boardTab } from "./board.js";
@@ -68,13 +68,28 @@ export default class Bots extends View {
     this.cardInput.on("submit", (_e, cx) => this.createCard(cx));
     this.noteInput = InputState.new({ placeholder: "记一条所有 bot 都会读到的记忆，回车保存" });
     this.noteInput.on("submit", (_e, cx) => this.addNote(cx));
+    // Herdr 认识的 agent（programs.json 里带启动命令的）：团队页里可以直接选。
+    this.known = shared("bots.known") ?? [];
+    this.perBot = false;
+    this.agentInput = InputState.new({ placeholder: "别的 CLI：写下启动命令，回车添加（例如 gemini）" });
+    this.agentInput.on("submit", (_e, cx) => this.addAgent(cx));
 
     if (checking()) {
+      // 检查时把折叠的部分也展开，让它们一起被画一遍。
+      this.perBot = true;
       this.snap = DEMO;
       this.chat = DEMO.chat;
       this.bot = DEMO.chat.bot;
       return;
     }
+    cx.spawn(async (cx) => {
+      try {
+        const known = (await knownAgents()).map((a) => ({ key: a.key, name: a.name, run: a.run, installed: a.installed }));
+        if (JSON.stringify(known) !== JSON.stringify(this.known)) setShared("bots.known", known);
+        this.known = known;
+        cx.notify();
+      } catch {}
+    });
     cx.spawn(async (cx) => {
       await this.reload(cx);
       await this.act(cx, ["tick"], { quiet: true });
@@ -343,6 +358,27 @@ export default class Bots extends View {
     if (!text) return;
     this.noteInput.set_value("");
     cx.spawn((cx) => this.act(cx, ["note", "--scope", "team", "--", text]));
+  }
+
+  /** 自己写一行启动命令，加进可选的 CLI 并设为默认。 */
+  addAgent(cx) {
+    const line = this.agentInput.value().trim();
+    if (!line) return;
+    this.agentInput.set_value("");
+    cx.spawn(async (cx) => {
+      const r = await this.act(cx, ["config", "global", "agent", "--line", line]);
+      if (!r.ok) this.agentInput.set_value(line);
+      cx.notify();
+    });
+  }
+
+  /** 换一个目录当工作空间。 */
+  pickWorkspace(cx) {
+    cx.spawn(async (cx) => {
+      let dir = null;
+      try { dir = await pickFolder({ prompt: "用作工作空间" }); } catch {}
+      if (dir) await this.act(cx, ["config", "global", "workspace", dir]);
+    });
   }
 
   /** 用小队的开场白和调度员开始。 */

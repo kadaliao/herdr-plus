@@ -113,7 +113,7 @@ export function teamTab(v, t) {
         .child(choice(v, t, "home", snap.home || "workspace", [["workspace", "固定工作空间"], ["project", "项目目录"]]))
         .when(snap.home !== "project", (el) => el.child(h_flex().w_full().min_w(0).gap(6).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).tooltip(snap.workspace).child(snap.workspace))
-          .child(button("cfg-workspace-open", "打开", t, () => v.openFile(snap.workspace), { small: true }))
+          .child(button("cfg-workspace-open", "打开", t, () => v.openOutside(snap.workspace), { small: true }))
           .child(button("cfg-workspace-pick", "更换…", t, (_e, cx) => v.pickWorkspace(cx), { small: true })))), t))
       .child(setting("权限", "跟随 CLI：用你平时的默认模式，需要批准时任务会显示「等你批准」。「自动接受编辑」只对 Claude Code 起作用，「跳过所有确认」对 Claude Code 和 Codex 起作用；别的 CLI 用它自己的设置。", choice(v, t, "permission", cfg.permission || "default", [
         ["default", "跟随 CLI"], ["acceptEdits", "自动接受编辑"], ["bypass", "跳过所有确认", "等同 --dangerously-skip-permissions：只在你信任的目录里用"],

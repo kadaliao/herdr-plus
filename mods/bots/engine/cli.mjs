@@ -2,7 +2,7 @@
 /**
  * hb：Herdr Bots 的命令行。三类调用者：
  * - bot（在自己的终端会话里，环境变量 HB_SESSION 说明是谁）：team / assign / say / ask / present / tasks / stop / note / reply / brief
- * - 面板（Herdr app 里的 mod，带 --json）：snapshot / send / answer / ticket / need / topic / config / tick …
+ * - 面板（Herdr app 里的 mod，带 --json）：snapshot / trace / preview / send / answer / ticket / need / topic / config / tick …
  * - CLI agent 的钩子：hook session-start | prompt | stop | tool | session-end | codex-notify
  */
 import fs from 'node:fs';
@@ -11,10 +11,12 @@ import { mutate, load, writeActivity, readActivity, log, dataDir, runDir, worksp
 import { TEAMS, roster, findBot } from './lib/teams.mjs';
 import { clip, headerIds } from './lib/prompt.mjs';
 import * as core from './lib/core.mjs';
-import { flush, flushLater, tick, doctor, shutdown, settle } from './lib/runtime.mjs';
+import { flush, flushLater, tick, doctor, shutdown, settle, screenOf } from './lib/runtime.mjs';
 import { snapshot } from './lib/view.mjs';
+import { describeTool, saveRun, readRun } from './lib/trace.mjs';
+import { preview } from './lib/preview.mjs';
 
-const VALUED = new Set(['title', 'need', 'option', 'note', 'scope', 'cwd', 'space', 'chat', 'tail', 'bot', 'desc', 'report-to', 'to', 'name', 'run', 'line']);
+const VALUED = new Set(['title', 'need', 'option', 'note', 'scope', 'cwd', 'space', 'chat', 'tail', 'trace', 'bot', 'desc', 'report-to', 'to', 'name', 'run', 'line']);
 const MULTI = new Set(['option']);
 
 function parse(argv) {
@@ -96,18 +98,18 @@ function tasksText(st, id) {
   }).join('\n');
 }
 
-function toolSummary(p) {
-  const name = p.tool_name ?? '';
-  const input = p.tool_input ?? {};
-  const base = (f) => path.basename(String(f ?? ''));
-  if (name === 'Bash') return `运行 \`${clip(String(input.command ?? '').split('\n')[0], 60)}\``;
-  if (name === 'Read') return `读 ${base(input.file_path)}`;
-  if (name === 'Edit' || name === 'Write' || name === 'NotebookEdit') return `改 ${base(input.file_path ?? input.notebook_path)}`;
-  if (name === 'Grep' || name === 'Glob') return `搜索 ${clip(input.pattern ?? '', 40)}`;
-  if (name === 'WebSearch') return `搜索网页：${clip(input.query ?? '', 40)}`;
-  if (name === 'WebFetch') return `读网页 ${clip(String(input.url ?? '').replace(/^https?:\/\//, ''), 40)}`;
-  if (name === 'Task' || name === 'Agent') return `启动子代理：${clip(input.description ?? '', 40)}`;
-  return name ? `使用 ${name}` : '';
+/** 一轮结束时把过程存一份。存不下来不影响交话。 */
+function keepRun(reply, { auto = false, thread = null } = {}) {
+  try {
+    const st = load();
+    const s = st.sessions[SESSION];
+    if (!s || (auto && core.alreadyReplied(s))) return null;
+    if (thread) s.agentSession = thread;
+    return saveRun(st, s, reply);
+  } catch (error) {
+    log('keepRun failed', SESSION, String(error.stack ?? error));
+    return null;
+  }
 }
 
 /** 钩子没给最后一段话时，从 Claude Code 的会话记录里找。 */
@@ -132,6 +134,7 @@ function hook(event, argv) {
     if (p.type && p.type !== 'agent-turn-complete') return;
     const inputs = (p['input-messages'] ?? []).join('\n');
     const thread = String(p['thread-id'] ?? p.thread_id ?? '');
+    const run = keepRun(p['last-assistant-message'] ?? '', { auto: true, thread: headerIds(inputs).length ? thread : null });
     mutate((st) => {
       const s = st.sessions[SESSION];
       if (!s) return;
@@ -143,14 +146,14 @@ function hook(event, argv) {
       }
       if (!s.busy) core.onPrompt(st, { session: SESSION, prompt: inputs || '[hb:none]' });
       core.onSessionStart(st, { session: SESSION });
-      core.onStop(st, { session: SESSION, text: p['last-assistant-message'] ?? '', auto: true });
+      core.onStop(st, { session: SESSION, text: p['last-assistant-message'] ?? '', auto: true, run });
     });
     flushLater();
     return;
   }
   try { p = JSON.parse(stdinText() || '{}'); } catch {}
   if (event === 'tool') {
-    const text = toolSummary(p);
+    const text = p.tool_name ? clip(describeTool(p.tool_name, p.tool_input).text ?? '', 120) : '';
     const prev = readActivity(SESSION);
     writeActivity(SESSION, { text, at: Date.now(), steps: (prev?.steps ?? 0) + 1 });
     return;
@@ -161,7 +164,7 @@ function hook(event, argv) {
     return;
   }
   if (event === 'prompt') {
-    writeActivity(SESSION, { text: '', at: Date.now(), steps: 0 });
+    if (!load().sessions[SESSION]?.busy) writeActivity(SESSION, { text: '', at: Date.now(), steps: 0 });
     mutate((st) => {
       core.onSessionStart(st, { session: SESSION, claudeId: p.session_id, transcript: p.transcript_path });
       core.onPrompt(st, { session: SESSION, prompt: p.prompt ?? '' });
@@ -171,7 +174,8 @@ function hook(event, argv) {
   }
   if (event === 'stop') {
     const text = p.last_assistant_message ?? lastAssistantText(p.transcript_path);
-    mutate((st) => core.onStop(st, { session: SESSION, text, auto: true }));
+    const run = keepRun(text, { auto: true });
+    mutate((st) => core.onStop(st, { session: SESSION, text, auto: true, run }));
     flushLater();
     return;
   }
@@ -234,7 +238,9 @@ function main() {
       return out(json, {}, tasksText(load(), rest[0]));
     case 'reply': {
       // 不会自动把最后一段话交回来的 CLI 用它交答复 / 汇报。
-      const r = mutate((st) => core.onReply(st, { session: SESSION, text: textOf(rest) }));
+      const text = textOf(rest);
+      const run = text ? keepRun(text) : null;
+      const r = mutate((st) => core.onReply(st, { session: SESSION, text, run }));
       flushLater();
       return out(json, r, `已交上去。现在结束这一轮：不要再做别的，新消息会自己到达。`);
     }
@@ -261,12 +267,23 @@ function main() {
     // ---- 面板用 ----
     case 'snapshot': {
       const told = flags.notices ? notices() : null;
-      const snap = snapshot({ chat: flags.chat || null, tail: Number(flags.tail) || 200 });
+      const snap = snapshot({ chat: flags.chat || null, tail: Number(flags.tail) || 200, trace: String(flags.trace ?? '').split(',').filter(Boolean), screenOf });
       return out(true, told ? { ...snap, notices: told.list } : snap);
     }
     case 'notices': {
       const told = notices();
       return out(true, { ok: true, data: dataDir(), notices: told.list, waiting: told.waiting });
+    }
+    case 'trace': {
+      // 一轮做完以后的过程：消息里的 run.id。
+      const r = readRun(rest[0]);
+      if (!r) throw new core.UserError('这一轮的过程记录已经不在了。');
+      return out(true, { trace: r });
+    }
+    case 'preview': {
+      // 面板的文件预览：判断是什么文件，读成能直接画出来的样子。
+      if (!rest[0]) throw new core.UserError('用法：hb preview <文件>');
+      return out(true, { preview: preview(rest[0]) });
     }
     case 'send': {
       resume();

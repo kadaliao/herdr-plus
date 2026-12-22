@@ -418,6 +418,8 @@ export function onSessionStart(st, { session, claudeId, transcript }) {
 export function onPrompt(st, { session, prompt }) {
   const s = st.sessions[session];
   if (!s) return;
+  // 这一轮从现在开始。忙的时候又送到一条、或者只是提醒它把话交回来，都还是原来那一轮。
+  if (!s.runAt || (!s.busy && !s.nudged)) s.runAt = now();
   s.busy = true;
   s.ready = true;
   s.turns += 1;
@@ -463,18 +465,22 @@ function routeReport(st, t, report) {
     return;
   }
   const chatBot = root?.bot ?? t.requester.bot;
-  addMessage(st, chatBot, { kind: 'report', from: t.bot, ticket: t.id, need: t.need, status: report.status, text: report.text, files: report.files, session: root?.id });
+  addMessage(st, chatBot, { kind: 'report', from: t.bot, ticket: t.id, need: t.need, status: report.status, text: report.text, files: report.files, session: root?.id, ...(report.run ? { run: report.run } : {}) });
   if (rs && !rs.ended) rs.notes.push(`@${worker.handle} 已把任务 ${t.id}「${clip(t.title, 40)}」的结果直接答复给用户：${clip(report.text, 300)}`);
 }
+
+/** 这一轮已经用 hb reply 交过话了。 */
+export const alreadyReplied = (s) => (s.repliedAt ?? 0) > 0 && s.repliedAt >= (s.lastPromptAt ?? 0);
 
 /**
  * 一轮结束：聊天会话的最后一段话是答复，任务会话的最后一段话是汇报。
  * auto：CLI 自己报告的（钩子、notify）。这一轮 bot 已经用 hb reply 交过话时，不再重复一遍。
+ * run：这一轮过程的摘要（见 trace.mjs），跟着消息走，面板凭它展开看每一步。
  */
-export function onStop(st, { session, text, auto = false }) {
+export function onStop(st, { session, text, auto = false, run = null }) {
   const s = st.sessions[session];
   if (!s) return;
-  const replied = auto && (s.repliedAt ?? 0) >= (s.lastPromptAt ?? 0) && (s.repliedAt ?? 0) > 0;
+  const replied = auto && alreadyReplied(s);
   s.crashedAt = null;
   s.busy = false;
   s.lastStopAt = now();
@@ -484,7 +490,7 @@ export function onStop(st, { session, text, auto = false }) {
   const body = String(text ?? '').trim();
   const quiet = !body || isNoReply(body);
   if (s.kind === 'home') {
-    if (!quiet || files.length) addMessage(st, s.bot, { kind: 'reply', from: s.bot, text: quiet ? '' : body, files, session: s.id });
+    if (!quiet || files.length) addMessage(st, s.bot, { kind: 'reply', from: s.bot, text: quiet ? '' : body, files, session: s.id, ...(run ? { run } : {}) });
     return;
   }
   const t = st.tickets[s.ticket];
@@ -494,13 +500,13 @@ export function onStop(st, { session, text, auto = false }) {
   t.startedAt ??= now();
   if (quiet && !files.length) return;
   if (t.ended && t.ended.outcome !== 'done') {
-    t.reports.push({ at: now(), status: 'progress', text: quiet ? '' : body, files });
+    t.reports.push({ at: now(), status: 'progress', text: quiet ? '' : body, files, ...(run ? { run } : {}) });
     return;
   }
   const asking = pendingAsks(st).some((a) => a.session === s.id);
   const open = childrenOf(st, t).some((c) => !c.ended);
   const status = asking ? 'question' : open ? 'progress' : 'done';
-  const report = { at: now(), status, text: quiet ? '' : body, files };
+  const report = { at: now(), status, text: quiet ? '' : body, files, ...(run ? { run } : {}) };
   t.reports.push(report);
   if (t.reports.length > 60) t.reports = t.reports.slice(-60);
   if (status !== 'done') return;
@@ -509,7 +515,7 @@ export function onStop(st, { session, text, auto = false }) {
 }
 
 /** bot 用 `hb reply` 交上来的话：任何 CLI 都可以用，不会自动交话的 CLI 必须用。 */
-export function onReply(st, { session, text }) {
+export function onReply(st, { session, text, run = null }) {
   const s = st.sessions[session];
   if (!s) throw new UserError('这个命令要在 bot 的会话里运行（没有 HB_SESSION）。');
   const body = String(text ?? '').trim();
@@ -517,7 +523,7 @@ export function onReply(st, { session, text }) {
   s.ready = true;
   s.nudged = false;
   s.lastSeenAt = now();
-  onStop(st, { session, text: body });
+  onStop(st, { session, text: body, run });
   s.repliedAt = now();
   return { ok: true, kind: s.kind };
 }

@@ -29,19 +29,19 @@ if command -v herdr-app >/dev/null 2>&1; then
   if [ "$current" = "bots" ]; then
     HERDR_APP_HOME="$app" herdr-app do layout.switch '{"name":"main"}' >/dev/null 2>&1 || true
   fi
-  # 关掉开着的 Bots 标签页（没有终端、名字叫 Bots 的标签页只能是它），免得 Herdr 报“mod 不存在”。
+  # 关掉开着的 Bots 标签页和文件预览标签页（没有终端、叫 Bots 或「预览：…」的只能是它们），免得 Herdr 报“mod 不存在”。
   node_bin="$(cat "$app/mods/bots/engine/.node" 2>/dev/null || command -v node || true)"
   if [ -n "$node_bin" ] && [ -x "$node_bin" ]; then
     HERDR_APP_HOME="$app" herdr-app ls 2>/dev/null | "$node_bin" -e '
       let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-        try { for (const sp of JSON.parse(s).spaces) for (const t of sp.tabs) if (t.name === "Bots" && !t.terminals.length) console.log(t.id); } catch {}
+        try { for (const sp of JSON.parse(s).spaces) for (const t of sp.tabs) if ((t.name === "Bots" || String(t.name).startsWith("预览：")) && !t.terminals.length) console.log(t.id); } catch {}
       });' | while read -r tab; do
       HERDR_APP_HOME="$app" herdr-app do tab.close "{\"id\":\"$tab\"}" >/dev/null 2>&1 || true
     done
   fi
 fi
 
-rm -rf "$app/mods/bots"
+rm -rf "$app/mods/bots" "$app/data/bots/preview"
 rm -f "$app/layouts/bots.json" "$app/layouts/.state/bots.json"
 echo "已卸载：mods/bots 和 layouts/bots.json 已从 $app 里删除。"
 

@@ -4,10 +4,11 @@ import fs from 'node:fs';
 
 export const world = globalThis.__herdr ??= {
   appHome: '', home: '', spaces: [], terminals: [], layout: { id: 'root', children: [] }, props: {},
-  runs: [], notices: [], shared: {}, commands: [], waiters: [], known: [], picked: null,
+  running: 0, runs: [], notices: [], overlays: [], closed: [], shared: {}, commands: [], waiters: [], known: [], picked: null,
 };
 
 export function exec(cmd, args = [], options = {}) {
+  world.running += 1;
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd: options.cwd, env: process.env });
     let stdout = '', stderr = '';
@@ -15,7 +16,7 @@ export function exec(cmd, args = [], options = {}) {
     child.stderr.on('data', (d) => { stderr += d; });
     child.on('error', reject);
     child.on('close', (code) => resolve({ code, stdout, stderr }));
-  });
+  }).finally(() => { world.running -= 1; });
 }
 export const appHome = () => world.appHome;
 export const home = () => world.home;
@@ -28,6 +29,9 @@ export const window = () => ({ visible: true, active: true });
 export const theme = () => new Proxy({}, { get: (_t, name) => (typeof name === 'string' ? '#808080' : undefined) });
 export const run = (name, args) => { world.runs.push({ name, args }); return Promise.resolve(null); };
 export const notify = (n) => { world.notices.push(n); return 'n1'; };
+export const settings = () => ({ font_family: 'Mono', font_size: 13 });
+export const openOverlay = (spec) => { world.overlays.push(spec); return `o${world.overlays.length}`; };
+export const closeOverlay = (id) => { world.closed.push(id); return null; };
 export const setBadge = () => null;
 export const shared = (key) => world.shared[key];
 export const setShared = (key, value) => { world.shared[key] = value; return null; };

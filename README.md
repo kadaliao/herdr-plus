@@ -45,9 +45,33 @@ Herdr 更新了自带的 main 布局以后，再跑一次 `./install.sh`，新�
 - 点标签栏右边的 **Bots** 打开面板；面板右上角的按钮可以把它开成一个更宽的标签页。命令面板里搜 “Bots” 也能打开各个视图。
 - **聊天**：选调度员或某个成员，直接说要什么。Enter 发送，Shift+Enter 换行。bot 忙的时候消息会排队，它做完手头这一步就会看到。
 - **看板**：每个请求是一张卡片，按 待办 / 进行中 / 等你处理 / 已完成 排列。可以先建卡片，之后再交给调度员。
-- **任务**：等你回答的问题在最上面；点进任何任务能看到交代的内容、子任务和汇报，也可以补充说明、停止或重新打开。
+- **任务**：等你回答的问题在最上面；点进任何任务能看到交代的内容、它正在做的步骤、子任务和汇报，也可以补充说明、停止或重新打开。
 - **团队**：成员介绍、每个小队的开场白、运行设置（用哪个 CLI、终端开在哪、权限模式、同时进行的任务数）和团队记忆。
 - 每个任务旁边的终端按钮会打开它背后的真实终端：可以看它在做什么，也可以直接接手打字。
+
+### 看它怎么做的
+
+bot 干活时，聊天底部会列出它最近的几步：运行了什么命令、读写了哪些文件、搜了什么。点 **过程** 展开看这一轮的全部步骤，包括它中途说的话；再点某一步，能看到完整的命令和输出。任务页里也有同样的一块。
+
+做完以后，过程收在那条答复上面（“过程 · 12 步 · 用时 3 分 20 秒”），随时可以点开回看。
+
+![展开的过程](docs/process.png)
+
+步骤是从各家 CLI 自己的会话记录里读出来的，Claude Code、Codex、Pi、OpenCode 都有。按通用方式接的 CLI 没有这样的记录，展开时显示的是它终端屏幕上的内容，做完以后也没有可以回看的过程。
+
+### 预览交付的文件
+
+点 bot 交付的文件，会在 Herdr 里弹出预览：
+
+- Markdown 按排版显示，CSV / TSV 显示成表格，代码带语法高亮；前两种可以切到源码；
+- 图片直接看；文件夹可以点进去，再一路返回；
+- 网页、PDF、Office 文档显示系统生成的静态快照（PDF 只有第一页，网页不能操作）。
+
+右上角的按钮可以复制路径、在 Finder 里显示、用默认程序打开，或者把预览留成一个标签页。Esc 关闭。
+
+![文件预览](docs/preview.png)
+
+### 处理哪个项目
 
 当前选中的 Herdr 空间的目录就是 bot 要处理的项目。调度员不分项目；其他 bot 每个项目有自己的会话。
 
@@ -107,6 +131,9 @@ hb config builder agent codex                      # 专门适配的直接写名
 - 没有常驻进程。引擎（`mods/bots/engine`）是一组短命的 Node 命令，状态在 `~/.config/herdr-app/.bots/`（`state.json`、每个 bot 的聊天记录、每个会话的启动文件）。面板只读快照、发命令。
 - 终端没了的会话，下次发消息时会重新启动：Claude Code、Codex、Pi 接着原来的对话恢复；接不上的（别的 CLI，或者中途换了 CLI、换了目录），bot 会被告知先用 `hb tasks` 看任务做到哪一步。
 
+- 过程不另外记录：正在做的那一轮，面板每次刷新时从 CLI 的会话记录里按时间段读（`hb snapshot --trace`）；一轮结束时存一份到 `.bots/trace/`（只有你自己能读，留最近几百份），点开时用 `hb trace` 取。
+- 文件预览由 `hb preview` 读好内容再交给面板画；图片和快照缓存在 `~/.config/herdr-app/data/bots/preview/`。
+
 排查问题：`sh ~/.config/herdr-app/mods/bots/engine/bin/hb doctor`，日志在 `~/.config/herdr-app/.bots/engine.log`。
 
 ## 开发
@@ -118,13 +145,13 @@ node scripts/make-demo.mjs                             # 重新生成 check 用�
 node scripts/build-layout.mjs [Herdr app 目录]          # 从 main 布局生成 layouts/bots.json
 ```
 
-- `mods/bots/main.js` 是面板的入口，`chat.js`、`board.js`、`tasks.js`、`team.js` 是四个视图；同一个 mod 也负责标签栏上的 Bots 按钮（`props.part = "button"`）。
-- `mods/bots/engine/lib/teams.mjs` 定义团队和人设，`prompt.mjs` 是每个会话读到的规则，`core.mjs` 是任务、需求、提问的逻辑，`agents.mjs` 是各种 CLI 的接法，`runtime.mjs` 负责启动终端和发消息。
+- `mods/bots/main.js` 是面板的入口，`chat.js`、`board.js`、`tasks.js`、`team.js` 是四个视图，`process.js` 画过程；同一个 mod 也负责标签栏上的 Bots 按钮（`props.part = "button"`）和文件预览（`props.part = "preview"`，`preview.js`）。
+- `mods/bots/engine/lib/teams.mjs` 定义团队和人设，`prompt.mjs` 是每个会话读到的规则，`core.mjs` 是任务、需求、提问的逻辑，`agents.mjs` 是各种 CLI 的接法，`runtime.mjs` 负责启动终端和发消息，`trace.mjs` 从各家的会话记录里读步骤，`preview.mjs` 读要预览的文件。
 - 想在不影响日常使用的 Herdr 的情况下试：用另一个 `HERDR_APP_HOME` 和 `HC_SESSION` 启动一个独立的 Herdr app，再 `HERDR_APP_HOME=… ./install.sh`。
 
 ## 已知的限制
 
-- 进度细节（正在用什么工具）只有 Claude Code 有；其他 CLI 只显示在工作还是停了。
+- 过程依赖各家 CLI 会话记录的格式，它们改了格式就可能读不全；按通用方式接的 CLI 只能看屏幕内容。这个功能之前的旧消息没有过程可看。
 - 按通用方式接的 CLI 靠 bot 自己运行 `hb reply` 交答复，不听话的模型会漏；不上报状态的 CLI 停下来以后，引擎要等一段时间没动静才会发现。
 - Pi 的接法只核对过命令行参数，没有用真实模型跑过整条链路。
 - 布局是从安装时的 main 布局生成的：Herdr 改了 main 布局后要重新运行 `./install.sh`。

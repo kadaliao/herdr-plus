@@ -2,6 +2,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, TextView } from "gpui-base";
 import { ICON, alpha, avatar, chip, button, iconButton, stageColor, clock, elapsed, clip, plain as strip, empty, fileCard } from "./ui.js";
+import { liveSteps, liveToggle, runSteps } from "./process.js";
 
 const STATE_TEXT = { working: "工作中", blocked: "等你处理", idle: "空闲" };
 
@@ -122,25 +123,35 @@ function message(v, m, t, width) {
         .when(m.kind === "report" && Boolean(m.ticket), (el) => el.child(h_flex().id(`rep-${m.id}`).cursor_pointer().on_click((_e, cx) => v.openTicket(m.ticket, cx)).tooltip("打开这个任务")
           .child(chip(m.stageText ?? "任务结果", stageColor(m.stage ?? "done", t), t))))
         .child(div().text_size(10.5).text_color(t.dim).child(clock(m.at))))
+      .when(Boolean(m.run), (el) => el.child(runSteps(v, m.run, m.id, t)))
       .when(Boolean(m.text), (el) => el.child(div().w_full().min_w(0).child(TextView.markdown(`md-${m.id}`, m.text).selectable(true))))
       .children(files(v, m, t)));
 }
 
+/** 聊天底部：正在做的会话各占一块，状态一行，下面是最近几步；点「过程」展开看全部。 */
 function workingRows(v, t) {
-  const rows = (v.chat?.sessions ?? []).map((s) => {
+  const sessions = v.chat?.sessions ?? [];
+  // 展开的列表最多占掉一半高度，几个 bot 同时在忙时平分。
+  const room = Math.max(150, Math.round((v.height || 700) * 0.5) / Math.max(1, sessions.filter((s) => v.openWork[s.id]).length));
+  const rows = sessions.map((s) => {
     const bot = v.botById(s.bot);
     const state = v.liveState(s);
     const blocked = state === "blocked";
     const a = s.activity;
+    const steps = s.trace?.total || a?.steps;
+    // 下面列着步骤的时候，这一行不再重复正在做的那一步。
     const text = blocked
       ? `${bot?.name} 等你批准${s.blocked ? `：${s.blocked}` : ""}`
-      : [`${bot?.name} ${a?.text || "正在工作…"}`, a?.steps ? `第 ${a.steps} 步` : "", a?.since ? `已用 ${elapsed(a.since)}` : ""].filter(Boolean).join(" · ");
-    return h_flex().w_full().min_w(0).h(26).gap(7).items_center().text_size(11.5).text_color(blocked ? t.blocked : t.muted)
+      : [s.trace?.steps.length ? bot?.name : `${bot?.name} ${a?.text || "正在工作…"}`, steps ? `第 ${steps} 步` : "", a?.since ? `已用 ${elapsed(a.since)}` : ""].filter(Boolean).join(" · ");
+    const line = h_flex().w_full().min_w(0).h(28).gap(7).items_center().text_size(11.5).text_color(blocked ? t.blocked : t.muted)
       .child(blocked ? div().flex_none().w(8).h(8).rounded_full().bg(t.blocked) : svg(ICON("spinner")).size(12).flex_none().text_color(t.working).spin(900))
       .child(div().flex_1().min_w(0).truncate().child(text))
+      .child(liveToggle(v, s, t))
       .when(Boolean(s.terminal), (el) => el.child(button(`work-${s.id}`, blocked ? "打开终端" : "终端", t, () => v.peek(s.terminal), { small: true, icon: ICON("terminal"), primary: blocked })));
+    const list = liveSteps(v, s, t, room);
+    return v_flex().w_full().min_w(0).child(line).when(Boolean(list), (el) => el.child(list));
   });
-  return rows.length ? v_flex().flex_none().px(12).pt(4).children(rows) : null;
+  return rows.length ? v_flex().flex_none().w_full().min_w(0).px(12).pt(5).pb(2).gap(4).border_t(1).border_color(t.border).children(rows) : null;
 }
 
 function conversation(v, t, width, narrow) {

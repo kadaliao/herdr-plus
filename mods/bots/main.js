@@ -1,14 +1,16 @@
 // Bots 面板：和 bot 聊天、看需求看板、处理等你回答的问题、看每个任务背后的真实终端。
 // 它只是一个界面：所有状态由 engine/ 里的 hb 命令维护，这里读快照、发命令。
-// 同一个 mod 有三种摆法：右侧面板（默认）、标签页（props.full）、标签栏上的按钮（props.part = "button"）。
+// 同一个 mod 有四种摆法：右侧面板（默认）、标签页（props.full）、标签栏上的按钮（props.part = "button"）、
+// 文件预览（props.part = "preview"，弹窗或标签页）。
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, InputState, ScrollHandle } from "gpui-base";
-import { exec, appHome, home, checking, spaces, terminals, theme, run, notify, props, window, layout, watchFolder, nextCommand, readTextFile, shared, setShared, knownAgents, pickFolder } from "herdr";
+import { exec, appHome, home, checking, spaces, terminals, theme, run, notify, props, window, layout, watchFolder, nextCommand, readTextFile, shared, setShared, knownAgents, pickFolder, openOverlay, closeOverlay } from "herdr";
 import { ICON, alpha, chip, iconButton } from "./ui.js";
 import { chatTab } from "./chat.js";
 import { boardTab } from "./board.js";
 import { tasksTab } from "./tasks.js";
 import { teamTab } from "./team.js";
+import { previewView, openEditor } from "./preview.js";
 import { DEMO } from "./demo.js";
 
 const PANEL = "bots-panel";
@@ -38,6 +40,7 @@ export default class Bots extends View {
     this.navQueue = [];
     this.wake = null;
     if (this.part === "button") { this.initButton(cx); return; }
+    if (this.part === "preview") { this.initPreview(cx); return; }
     this.snap = null;
     this.chat = null;
     this.error = null;
@@ -46,7 +49,15 @@ export default class Bots extends View {
     this.need = null;
     this.ticket = null;
     this.width = 0;
+    this.height = 0;
     this.folded = {};
+    // 过程：展开着的会话、展开着的旧消息、展开着的单步，以及读过的旧过程。
+    this.openWork = {};
+    this.openRuns = {};
+    this.openSteps = {};
+    this.runs = {};
+    this.stepScroll = {};
+    this.stepCount = {};
     this.project = "all";
     this.answering = null;
     this.sending = false;
@@ -80,6 +91,11 @@ export default class Bots extends View {
       this.snap = DEMO;
       this.chat = DEMO.chat;
       this.bot = DEMO.chat.bot;
+      for (const s of DEMO.chat.sessions) this.openWork[s.id] = true;
+      for (const m of DEMO.chat.messages) if (m.run) { this.openRuns[m.id] = true; this.runs[m.run.id] = DEMO.run; }
+      this.openSteps = new Proxy({}, { get: () => true });
+      this.readyScrolls(DEMO);
+      this.sampleEditor = openEditor({ lang: "js", text: "const a = 1;" }, theme());
       return;
     }
     cx.spawn(async (cx) => {
@@ -121,6 +137,65 @@ export default class Bots extends View {
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false && this.snap?.counts?.busy) cx.spawn((cx) => this.reload(cx)); });
   }
 
+  /** 文件预览：props.path 是要看的文件。 */
+  initPreview(cx) {
+    this.path = props()?.path ?? "";
+    this.file = null;
+    this.failed = null;
+    this.source = false;
+    this.editor = null;
+    this.rows = 100;
+    this.trail = [];
+    this.copied = false;
+    this.width = 0;
+    this.height = 0;
+    if (!checking()) this.showFile(this.path, cx, { back: true });
+  }
+
+  /** 换成看另一个文件（从文件夹里点进去）；back：不记进返回的路径。 */
+  showFile(path, cx, { back = false } = {}) {
+    if (!back) this.trail.push(this.path);
+    this.setFile(null);
+    this.path = path;
+    this.failed = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await this.hb(["preview", "--", path]);
+      if (this.path !== path) return;
+      if (r.ok) this.setFile(r.preview);
+      else this.failed = r.error;
+      cx.notify();
+    });
+  }
+
+  setFile(file) {
+    this.editor?.release();
+    this.editor = null;
+    this.file = file;
+    this.source = false;
+    this.rows = 100;
+    if (file?.kind === "code") this.editor = openEditor(file, theme());
+  }
+
+  showSource(on, cx) {
+    this.source = on;
+    if (on) this.editor ??= openEditor(this.file, theme());
+    cx.notify();
+  }
+
+  copyPath(cx) {
+    cx.write_to_clipboard(this.file.path);
+    this.copied = true;
+    cx.notify();
+    cx.spawn(async (cx) => { await cx.sleep(1500); this.copied = false; cx.notify(); });
+  }
+
+  closePreview() { const id = props()?.overlay; if (id) closeOverlay(id); }
+  pinPreview() {
+    run("tab.new", { mod: "bots", props: { part: "preview", path: this.file.path }, name: `预览：${this.file.name}` });
+    this.closePreview();
+  }
+
   /** 标签栏按钮：一直在布局里，所以由它负责提醒；面板收起时也不会漏。 */
   initButton(cx) {
     if (checking()) { this.waiting = DEMO.counts.waiting; return; }
@@ -136,7 +211,7 @@ export default class Bots extends View {
         for (;;) {
           let changed = null;
           try { changed = await watchFolder(this.dataDir()); } catch { await cx.sleep(4000); break; }
-          if (!Array.isArray(changed) || !changed.length || changed.some((p) => !String(p).includes("/act/") && !String(p).endsWith(".log"))) break;
+          if (!Array.isArray(changed) || !changed.length || changed.some((p) => !/\/(act|trace)\//.test(String(p)) && !String(p).endsWith(".log"))) break;
         }
         await cx.sleep(200);
       }
@@ -185,7 +260,8 @@ export default class Bots extends View {
     try {
       do {
         this.again = false;
-        const r = await this.hb(this.bot ? ["snapshot", "--notices", "--chat", this.bot] : ["snapshot", "--notices"]);
+        const traced = this.traced();
+        const r = await this.hb(["snapshot", "--notices", ...(this.bot ? ["--chat", this.bot] : []), ...(traced.length ? ["--trace", traced.join(",")] : [])]);
         if (r.ok) this.apply(r);
         else this.error = r.error;
       } while (this.again);
@@ -195,7 +271,20 @@ export default class Bots extends View {
     cx.notify();
   }
 
+  /** 要看完整过程的会话：展开着的，和正打开着的那个任务。 */
+  traced() {
+    const ids = Object.keys(this.openWork).filter((id) => this.openWork[id]);
+    const ticket = this.tab === "tasks" && this.ticket ? this.ticketById(this.ticket)?.session?.id : null;
+    return [...new Set([...ids, ticket].filter(Boolean))];
+  }
+
+  /** 展开的步骤列表各有一个滚动状态：在画之前建好。 */
+  readyScrolls(snap) {
+    for (const id of Object.keys(snap.traces ?? {})) this.stepScroll[`live-${id}`] ??= ScrollHandle.new();
+  }
+
   apply(snap) {
+    this.readyScrolls(snap);
     const before = this.chat?.bot === snap.chat?.bot ? this.chat?.messages?.length ?? 0 : -1;
     this.snap = snap;
     this.error = null;
@@ -281,12 +370,36 @@ export default class Bots extends View {
     });
   }
 
-  openTicket(id, cx) { this.tab = "tasks"; this.ticket = id; cx.notify(); }
+  openTicket(id, cx) { this.tab = "tasks"; this.ticket = id; cx.notify(); cx.spawn((cx) => this.reload(cx)); }
   openNeed(id, cx) { this.tab = "board"; this.need = id; cx.notify(); }
 
   peek(terminal) { if (terminal) run("terminal.peek", { terminal }); }
   keep(terminal) { if (terminal) run("terminal.keep", { terminal }); }
-  openFile(path) { exec("open", [path]).catch(() => {}); }
+  /** 交付的文件：在 Herdr 里开一个预览弹窗。 */
+  openFile(path) { openOverlay({ mod: "bots", kind: "dialog", width: 0.72, height: 0.84, props: { part: "preview", path } }); }
+  openOutside(path) { exec("open", [path]).catch(() => {}); }
+  reveal(path) { exec("open", ["-R", path]).catch(() => {}); }
+
+  /** 展开或收起一个正在做的会话的过程。 */
+  toggleWork(id, cx) {
+    if (this.openWork[id]) delete this.openWork[id];
+    else this.openWork[id] = true;
+    delete this.stepCount[`live-${id}`];
+    cx.notify();
+    if (this.openWork[id]) cx.spawn((cx) => this.reload(cx));
+  }
+
+  /** 展开或收起一条旧消息的过程；第一次展开时去读。key 是哪条消息（同一轮可能出现在聊天和任务里）。 */
+  toggleRun(id, key, cx) {
+    this.openRuns[key] = !this.openRuns[key];
+    cx.notify();
+    if (!this.openRuns[key] || (this.runs[id] && !this.runs[id].error)) return;
+    cx.spawn(async (cx) => {
+      const r = await this.hb(["trace", id]);
+      this.runs[id] = r.ok ? r.trace : { error: r.error };
+      cx.notify();
+    });
+  }
 
   onSubmit(name, state, e, cx) {
     // 多行输入框里 Enter 会先插入换行：Shift+Enter 保留它，单独的 Enter 当作发送。
@@ -430,9 +543,34 @@ export default class Bots extends View {
           .when(this.waiting > 0, (el) => el.child(chip(this.waiting, t.blocked, t, { solid: true })))));
   }
 
+  preview(t) {
+    const overlay = props()?.overlay ?? null;
+    return v_flex().id("bots-preview").size_full().min_w(0).min_h(0).text_color(t.foreground).text_size(12.5).when(!overlay, (el) => el.bg(t.background))
+      .on_size_change(({ width, height }, cx) => {
+        if (Math.abs(width - this.width) < 1 && Math.abs(height - this.height) < 1) return;
+        this.width = width;
+        this.height = height;
+        cx.notify();
+      })
+      .child(previewView(this, t, { overlay }));
+  }
+
+  /** 检查 mod 时把每种预览都画一遍。 */
+  previewSamples(t) {
+    const base = { path: "/tmp/a.md", name: "a.md", dir: "/tmp", size: 2048, mtime: Date.now(), lang: "md", text: "# 标题\n\n正文" };
+    const files = [
+      { ...base, kind: "markdown" }, { ...base, kind: "code", lang: "js" }, { ...base, kind: "missing" }, { ...base, kind: "none", reason: "没法预览" },
+      { ...base, kind: "table", table: { head: ["名字", "数量"], rows: [["a", "1"], ["b", ""]], widths: [120, 80], total: 2 } },
+      { ...base, kind: "image", text: undefined, note: "说明", image: { src: "mods/bots/icons/file.svg", width: 24, height: 24 } },
+      { ...base, kind: "folder", text: undefined, total: 2, entries: [{ name: "b", path: "/tmp/b", dir: true, size: null }, { name: "c.txt", path: "/tmp/c.txt", dir: false, size: 12 }] },
+    ];
+    return [null, ...files].map((file) => div().h(300).child(previewView({ ...this, file, path: "/tmp/a.md", failed: null, source: false, editor: this.sampleEditor, rows: 1, trail: ["/tmp"], copied: false, width: 800, height: 300 }, t, { overlay: "o1" })));
+  }
+
   render() {
     const t = theme();
     if (this.part === "button") return this.button(t);
+    if (this.part === "preview") return this.preview(t);
     const nav = shared("bots.nav");
     if (nav?.command && nav.at > this.navAt && Date.now() - nav.at < 8000) {
       this.navAt = nav.at;
@@ -449,14 +587,16 @@ export default class Bots extends View {
           chatTab(this, t), boardTab(this, t), tasksTab(this, t), teamTab(this, t),
           (this.need = DEMO.needs[0].id, boardTab(this, t)), (this.ticket = DEMO.tickets[0].id, tasksTab(this, t)),
           div().h(46).child(this.button(t)),
+          ...this.previewSamples(t),
         ])
         : this.tab === "board" ? boardTab(this, t) : this.tab === "tasks" ? tasksTab(this, t) : this.tab === "team" ? teamTab(this, t) : chatTab(this, t);
     return v_flex().id("bots-root").size_full().min_w(0).min_h(0).text_color(t.foreground).text_size(12.5)
       .when(full, (el) => el.bg(t.background))
-      .on_size_change(({ width }, cx) => {
-        if (Math.abs(width - this.width) < 1) return;
+      .on_size_change(({ width, height }, cx) => {
+        if (Math.abs(width - this.width) < 1 && Math.abs(height - this.height) < 1) return;
         const wasWide = this.width >= 720;
         this.width = width;
+        this.height = height;
         if (!wasWide && width >= 720 && !this.bot && this.snap) this.selectBot("atlas", cx);
         cx.notify();
       })

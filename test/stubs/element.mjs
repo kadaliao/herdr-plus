@@ -53,6 +53,7 @@ export function text(root) {
     if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return; }
     if (!(node instanceof El)) return;
     if (node.kind === 'markdown') out.push(String(node.args[1] ?? ''));
+    if (node.kind === 'editor') out.push(node.args[0].value());
     node.kids.forEach(visit);
   };
   visit(root);

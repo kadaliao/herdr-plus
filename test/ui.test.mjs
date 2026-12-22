@@ -66,11 +66,11 @@ const cx = {
   timer: { every() {} },
   stop_propagation() {},
 };
-/** 等界面安静下来：除了两个一直挂着的循环（等文件变化、等命令），没有别的活在跑。 */
+/** 等界面安静下来：除了几个一直挂着的循环，没有别的活在跑，也没有还没返回的引擎命令（机器忙的时候一条命令要好几秒）。 */
 async function settle(parked) {
   for (let quiet = 0; quiet < 4;) {
     await new Promise((resolve) => setTimeout(resolve, 15));
-    quiet = inFlight <= parked ? quiet + 1 : 0;
+    quiet = inFlight <= parked && !world.running ? quiet + 1 : 0;
   }
   assert.deepEqual(failures.map((e) => String(e.stack ?? e)), []);
 }
@@ -371,4 +371,99 @@ test('标签栏按钮：显示等你处理的数量，点一下开关面板；�
   await settle(PARKED);
   assert.equal(v.tab, 'board');
   assert.deepEqual(world.runs, []);
+});
+
+test('过程：正在做的显示最近几步，展开看全部；做完的收在消息上，点开才读', async () => {
+  world.props = {};
+  await click('bots-tab-chat');
+  v.selectBot('builder', cx);
+  await settle(PARKED);
+  v.composer.set_value('看看测试为什么失败');
+  v.composer.emit('submit', { shift: false }, cx);
+  await settle(PARKED);
+  const session = Object.values(state().sessions).filter((s) => s.bot === 'builder' && s.kind === 'home').at(-1).id;
+  const file = path.join(tmp, 'transcript.jsonl');
+  let n = 0;
+  const row = (type, content) => fs.appendFileSync(file, `${JSON.stringify({ type, uuid: `u${++n}`, timestamp: new Date().toISOString(), message: { role: type, content } })}\n`);
+  hook(session, 'prompt', { session_id: 'c', transcript_path: file, prompt: state().sessions[session].outbox.map((i) => i.text).join('\n') });
+  for (let i = 1; i <= 4; i++) {
+    row('assistant', [{ type: 'tool_use', id: `t${i}`, name: 'Bash', input: { command: `echo step-${i}` } }]);
+    if (i < 4) row('user', [{ type: 'tool_result', tool_use_id: `t${i}`, content: `output-${i}` }]);
+  }
+  await reload();
+  // 收起：只有最近三步，没有输出。
+  shows(/第 4 步/);
+  shows(/echo step-4/);
+  assert.doesNotMatch(text(draw()), /echo step-1/);
+  // 展开：四步都在；点开一步看到命令和输出。
+  await click(`steps-toggle-${session}`);
+  shows(/echo step-1/);
+  assert.doesNotMatch(text(draw()), /output-2/);
+  await click(`step-live-${session}-t2`);
+  shows(/output-2/);
+  await click(`steps-toggle-${session}`);
+  assert.doesNotMatch(text(draw()), /echo step-1/);
+
+  // 做完：消息上有一行摘要，点开读出这一轮的步骤。
+  row('user', [{ type: 'tool_result', tool_use_id: 't4', content: 'boom', is_error: true }]);
+  finish(session, '是路径写错了，已经修好。');
+  await reload();
+  const m = v.chat.messages.at(-1);
+  assert.equal(m.run.steps, 4);
+  shows(/过程 · 4 步 · 用时/);
+  assert.doesNotMatch(text(draw()), /echo step-4/);
+  await click(`run-${m.id}`);
+  shows(/echo step-4/);
+  shows(/出错/);
+  await click(`run-${m.id}`);
+  assert.doesNotMatch(text(draw()), /echo step-4/);
+});
+
+test('交付的文件：点开是 Herdr 里的预览弹窗，可以切源码、进文件夹、留成标签页', async () => {
+  const session = Object.values(state().sessions).filter((s) => s.bot === 'builder' && s.kind === 'home').at(-1).id;
+  const dir = path.join(tmp, '交付');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'moves.csv'), '文件,去处\n1.png,图片\n');
+  fs.writeFileSync(path.join(dir, 'README.md'), '# 怎么退回\n\n运行 undo。\n');
+  receive(session);
+  hb(['present', path.join(dir, 'moves.csv'), dir], { session });
+  finish(session, '整理好了。');
+  await reload();
+  const m = v.chat.messages.at(-1);
+  world.overlays.length = 0;
+  await click(`file-${m.id}-0`);
+  assert.equal(world.overlays[0].mod, 'bots');
+  assert.equal(world.overlays[0].kind, 'dialog');
+  assert.deepEqual(world.overlays[0].props, { part: 'preview', path: path.join(dir, 'moves.csv') });
+
+  // 弹窗是同一个 mod 的另一份拷贝。
+  const { default: Bots } = await import('../mods/bots/main.js');
+  const open = async (props) => { world.props = { overlay: 'o9', ...props }; const p = new Bots(); p.init({}, cx); await settle(PARKED); return p; };
+  const press = async (p, id) => { const node = find(p.render(), id); assert.ok(node, `预览里没有 ${id}`); node.handlers.on_click({}, cx); await settle(PARKED); };
+  let p = await open(world.overlays[0].props);
+  assert.match(text(p.render()), /moves\.csv/);
+  assert.match(text(p.render()), /文件 去处/);
+  assert.match(text(p.render()), /1 行 × 2 列/);
+  await press(p, 'preview-source');
+  assert.match(text(p.render()), /文件,去处\n1\.png,图片/);
+  await press(p, 'preview-look');
+  assert.match(text(p.render()), /1 行 × 2 列/);
+  world.runs.length = 0;
+  world.closed.length = 0;
+  await press(p, 'preview-pin');
+  assert.deepEqual(world.runs, [{ name: 'tab.new', args: { mod: 'bots', props: { part: 'preview', path: path.join(dir, 'moves.csv') }, name: '预览：moves.csv' } }]);
+  assert.deepEqual(world.closed, ['o9']);
+
+  // 文件夹：点进去看里面的文件，再返回。
+  p = await open({ part: 'preview', path: dir });
+  assert.match(text(p.render()), /README\.md/);
+  await press(p, `entry-${p.file.entries.findIndex((e) => e.name === 'README.md')}`);
+  assert.match(text(p.render()), /运行 undo/);
+  await press(p, 'preview-back');
+  assert.equal(p.file.kind, 'folder');
+  assert.equal(p.trail.length, 0);
+  // 文件没了：说清楚，不报错。
+  p = await open({ part: 'preview', path: path.join(dir, 'gone.txt') });
+  assert.match(text(p.render()), /已经不在这个位置/);
+  world.props = {};
 });

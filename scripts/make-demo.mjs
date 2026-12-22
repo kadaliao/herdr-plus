@@ -44,10 +44,23 @@ function hb(args, { session, input } = {}) {
 }
 const state = () => JSON.parse(fs.readFileSync(path.join(HOME, 'state.json'), 'utf8'));
 const hook = (session, event, payload) => hb(['hook', event], { session, input: JSON.stringify(payload) });
-const prompt = (session) => hook(session, 'prompt', { session_id: `demo-${session}`, prompt: state().sessions[session].outbox.filter((i) => !i.deliveredAt).map((i) => i.text).join('\n') });
+/** 假的 Claude Code 会话记录：面板里的「过程」从这里读。 */
+const transcript = (session) => path.join(HOME, 'transcripts', `${session}.jsonl`);
+fs.mkdirSync(path.join(HOME, 'transcripts'));
+let uid = 0;
+const row = (session, type, content) => fs.appendFileSync(transcript(session), `${JSON.stringify({ type, uuid: `u${++uid}`, timestamp: new Date().toISOString(), message: { role: type, content } })}\n`);
+const say = (session, text) => row(session, 'assistant', [{ type: 'text', text }]);
+const think = (session, thinking) => row(session, 'assistant', [{ type: 'thinking', thinking }]);
+/** 用一次工具；out 不给就是还在跑。 */
+function use(session, name, input, out, failed = false) {
+  hook(session, 'tool', { tool_name: name, tool_input: input });
+  const id = `tool-${++uid}`;
+  row(session, 'assistant', [{ type: 'tool_use', id, name, input }]);
+  if (out !== undefined) row(session, 'user', [{ type: 'tool_result', tool_use_id: id, content: out, is_error: failed }]);
+}
+const prompt = (session) => hook(session, 'prompt', { session_id: `demo-${session}`, transcript_path: transcript(session), prompt: state().sessions[session].outbox.filter((i) => !i.deliveredAt).map((i) => i.text).join('\n') });
 const stop = (session, text) => hook(session, 'stop', { last_assistant_message: text });
 const sessionOf = (ticket) => state().tickets[ticket].session;
-const tool = (session, tool_name, tool_input) => hook(session, 'tool', { tool_name, tool_input });
 
 // 1. 修封面：Atlas → Builder → Tester（在问用户）+ Review（已完成）
 const atlas = JSON.parse(hb(['send', 'atlas', '--cwd', PROJECT, '--space', 'orbit-app', '--json', '--', '手机端首页的封面被裁掉了，修一下'])).session;
@@ -78,8 +91,13 @@ hb(['assign', 'scout', '--title', '调研用户最近的讨论'], { session: qui
 stop(quill, '已请 Scout 调研，等资料。');
 const scout = sessionOf('t5');
 prompt(scout);
-tool(scout, 'WebSearch', { query: 'Orbit app 用户反馈 最近 30 天' });
-tool(scout, 'Bash', { command: 'python3 summarize.py threads.json' });
+think(scout, '先看论坛和社交平台上讨论最多的是什么，再按话题归类，每个话题留两三个链接。');
+use(scout, 'WebSearch', { query: 'Orbit app 用户反馈 最近 30 天' }, '找到 42 条结果');
+use(scout, 'WebFetch', { url: 'https://forum.example.com/orbit/latest' }, '最近 30 天的主题 118 个');
+say(scout, '讨论集中在三个话题上：离线同步、快捷键、价格。接下来统计每个话题的热度。');
+use(scout, 'Bash', { command: 'python3 count.py threads.json --by topic', description: '按话题统计帖子数' }, "Traceback (most recent call last):\nFileNotFoundError: 'threads.json'", true);
+use(scout, 'Write', { file_path: '/Users/demo/herdr-bots/scout/threads.json', content: '[\n  { "topic": "离线同步", "posts": 41 }\n]' }, '已写入');
+use(scout, 'Bash', { command: 'python3 count.py threads.json --by topic', description: '再统计一次' });
 
 // 3. 一张待办卡片
 hb(['need', 'new', '--cwd', PROJECT, '--space', 'orbit-app', '--title', '给落地页加价格表', '--json']);
@@ -91,6 +109,9 @@ hb(['assign', 'quill', '--title', '竞品定价对比', '--need', '三家竞品�
 stop(atlas, 'Quill 在整理了。');
 const quill2 = sessionOf('t6');
 prompt(quill2);
+use(quill2, 'WebFetch', { url: 'https://aster.example.com/pricing' }, '免费版；专业版每席 $8/月');
+use(quill2, 'Write', { file_path: `${PROJECT}/docs/pricing-comparison.md`, content: '# 三家竞品的定价对比\n' }, '已写入');
+use(quill2, 'Bash', { command: `hb present ${PROJECT}/docs/pricing-comparison.md --note "一页对比"` }, '已登记 1 个文件');
 const st0 = state();
 st0.sessions[quill2].presented = [{ path: `${PROJECT}/docs/pricing-comparison.md`, name: 'pricing-comparison.md', note: '一页对比' }];
 fs.writeFileSync(path.join(HOME, 'state.json'), JSON.stringify(st0));
@@ -104,7 +125,10 @@ hb(['note', '--scope', 'squad', '--bot', 'builder', '--json', '--', 'orbit-app �
 hb(['config', 'review', 'agent', 'codex', '--json']);
 hb(['config', 'scout', 'agent', 'gemini', '--name', 'Gemini CLI', '--run', '["gemini"]', '--json']);
 
-const snap = JSON.parse(hb(['snapshot', '--chat', 'atlas']));
+const snap = JSON.parse(hb(['snapshot', '--chat', 'atlas', '--trace', scout]));
+// 做完的那一轮：面板点开消息上的「过程」才去读，这里一起带上。
+const run = snap.chat.messages.find((m) => m.run)?.run;
+snap.run = JSON.parse(hb(['trace', run.id])).trace;
 // 和这台机器有关的部分换成固定的样子。
 snap.data = '~/.config/herdr-app/.bots';
 snap.workspace = '~/herdr-bots';

@@ -1,6 +1,7 @@
 // 任务：每个任务是一个 bot 在自己终端会话里做的一件事。这里列出等你处理的、进行中的和最近完成的。
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, TextView } from "gpui-base";
+import { liveSteps, liveToggle, runSteps } from "./process.js";
 import { ICON, alpha, avatar, chip, button, iconButton, stageColor, clock, ago, elapsed, clip, plain, empty, sectionTitle, fileCard } from "./ui.js";
 
 const NEEDS_YOU = ["question", "approval", "stalled", "failed"];
@@ -63,6 +64,7 @@ export function report(v, r, key, t, bot) {
       .child(chip(REPORT_TEXT[r.status] ?? r.status, stageColor(r.status === "progress" ? "working" : r.status === "done" ? "done" : "question", t), t))
       .child(div().flex_1())
       .child(div().text_size(10.5).text_color(t.dim).child(clock(r.at))))
+    .when(Boolean(r.run), (el) => el.child(runSteps(v, r.run, key, t)))
     .when(Boolean(r.text), (el) => el.child(TextView.markdown(`report-${key}`, r.text).selectable(true)))
     .children((r.files ?? []).map((f, i) => fileCard(`report-${key}-f${i}`, f, t, () => v.openFile(f.path))));
 }
@@ -93,6 +95,9 @@ function ticketDetail(v, tk, t) {
   const asks = v.snap.asks.filter((a) => a.ticket === tk.id);
   const term = tk.session?.terminal;
   const open = !tk.endedAt;
+  // 正在做的步骤：快照里给了这个会话的过程才显示。
+  const trace = v.snap.traces?.[tk.session?.id];
+  const live = trace ? { ...tk.session, trace } : null;
   const link = (id, text, action) => div().id(id).text_color(t.accent).cursor_pointer().truncate().on_click(action).child(text);
   return v_flex().size_full().min_w(0).min_h(0)
     .child(h_flex().flex_none().h(44).px(10).gap(8).items_center().border_b(1).border_color(t.border)
@@ -123,6 +128,9 @@ function ticketDetail(v, tk, t) {
       .when(kids.length > 0, (el) => el
         .child(sectionTitle("子任务", kids.length, t))
         .children(kids.flatMap((c) => ticketTree(v, c, t, 0))))
+      .when(Boolean(live), (el) => el
+        .child(h_flex().w_full().items_center().child(sectionTitle("正在做", live.trace.total ? `${live.trace.total} 步` : null, t)).child(div().flex_1()).child(liveToggle(v, live, t)))
+        .child(liveSteps(v, live, t, 420) ?? div().text_size(11.5).text_color(t.dim).child("刚开始，还没有步骤。")))
       .child(sectionTitle("汇报", tk.reports.length, t))
       .when(tk.reports.length === 0, (el) => el.child(empty(open ? "还没有汇报。它每一轮最后说的话会出现在这里。" : "没有汇报。", t)))
       .children([...tk.reports].reverse().map((r, i) => report(v, r, `${tk.id}-${i}`, t, null)))

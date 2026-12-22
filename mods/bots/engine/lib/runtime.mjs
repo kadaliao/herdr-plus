@@ -43,6 +43,14 @@ export function hcList() {
   return list;
 }
 
+/** 一个终端现在的屏幕：没有结构化记录的 CLI 靠它看在做什么。去掉空行和只有边框的行。 */
+export function screenOf(terminal) {
+  const r = hc(['read', terminal, '--lines', '60'], { timeout: 6000 });
+  if (r.code !== 0) return '';
+  const lines = r.stdout.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').map((l) => l.trimEnd()).filter((l) => /[^\s\u2500-\u259f|+_=-]/.test(l));
+  return lines.slice(-30).join('\n');
+}
+
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 /** hc 出错时打印的是一段 JSON：取出里面那句话，以及是不是「现在不行、等会儿再试」。 */

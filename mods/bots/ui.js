@@ -16,12 +16,22 @@ export function ago(ms, now = Date.now()) {
   return `${Math.round(s / 86400)} 天前`;
 }
 
-export function elapsed(ms, now = Date.now()) {
-  if (!ms) return "";
-  const s = Math.max(0, Math.round((now - ms) / 1000));
+/** 一段时长（毫秒）。 */
+export function took(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} 秒`;
   if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
   return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+}
+
+/** 从某个时刻到现在有多久。 */
+export const elapsed = (ms, now = Date.now()) => (ms ? took(now - ms) : "");
+
+export function fileSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${(n / 1073741824).toFixed(1)} GB`;
 }
 
 export function clock(ms) {
@@ -96,10 +106,10 @@ export function empty(text, t) {
   return v_flex().w_full().py(28).px(16).items_center().text_size(12).text_color(t.dim).text_center().child(text);
 }
 
-/** 交付的文件卡片：点开用系统默认程序打开。 */
+/** 交付的文件卡片：点开在 Herdr 里预览。 */
 export function fileCard(id, file, t, open) {
   return h_flex().id(id).w_full().min_w(0).h(34).px(9).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.raised)
-    .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open).tooltip(file.path)
+    .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(open).tooltip(`点开预览：${file.path}`)
     .child(svg(ICON("file")).size(14).text_color(t.muted))
     .child(div().flex_1().min_w(0).truncate().text_size(12).child(file.name))
     .when(Boolean(file.note), (el) => el.child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.dim).child(file.note)));

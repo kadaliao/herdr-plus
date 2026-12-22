@@ -1,12 +1,14 @@
 /**
  * 面板读的快照：bot 列表、需求看板、任务、待处理的问题，以及一个 bot 的聊天记录。
- * 只读文件，不调用 hc；终端的实时状态由面板自己从 Herdr 读。
+ * 只读文件；终端的实时状态由面板自己从 Herdr 读。唯一的例外是展开看过程、而这个 CLI 又没有
+ * 我们认识的记录时，用 hc 读一眼它的屏幕（screenOf，由 cli.mjs 传进来）。
  */
 import fs from 'node:fs';
 import { load, readChat, readActivity, dataDir, workspaceDir } from './store.mjs';
 import { listAgents, agentOf } from './agents.mjs';
 import { TEAMS, roster } from './teams.mjs';
 import { clip } from './prompt.mjs';
+import { runStart, stepsOf } from './trace.mjs';
 import { ticketStage, needStatus, needRef, pendingAsks, blockedHomes, childrenOf, rootHome, botConfig, stageText, statusText } from './core.mjs';
 
 const COLUMN = { todo: 'todo', working: 'working', waiting: 'waiting', failed: 'waiting', done: 'done', stopped: 'stopped' };
@@ -14,8 +16,24 @@ const COLUMN = { todo: 'todo', working: 'working', waiting: 'waiting', failed: '
 function activityOf(s) {
   if (!s?.busy) return null;
   const a = readActivity(s.id);
-  if (!a || a.at < (s.lastPromptAt ?? 0)) return { text: '', steps: 0, since: s.lastPromptAt ?? null };
-  return { text: a.text, steps: a.steps ?? 0, since: s.lastPromptAt ?? null };
+  const since = s.runAt ?? s.lastPromptAt ?? null;
+  if (!a || a.at < (since ?? 0)) return { text: '', steps: 0, since };
+  return { text: a.text, steps: a.steps ?? 0, since };
+}
+
+/** 收起时显示的最近几步。 */
+const RECENT = 3;
+
+/** 正在做的这一轮：full 给全部步骤，否则只给最近几步。没有结构化记录时给屏幕上的内容。 */
+function traceOf(st, s, { full, screenOf }) {
+  const trace = stepsOf(st, s, { from: runStart(s) });
+  if (trace) {
+    if (full) return { total: trace.total, cut: trace.cut, steps: trace.steps };
+    const brief = trace.steps.filter((x) => x.kind !== 'think').slice(-RECENT);
+    return { total: trace.total, cut: 0, steps: brief.map((x) => ({ id: x.id, kind: x.kind, at: x.at, icon: x.icon, text: clip(x.text, 160), status: x.status, ms: x.ms })) };
+  }
+  if (full && s.terminal && screenOf) return { total: 0, cut: 0, steps: [], screen: screenOf(s.terminal) };
+  return { total: 0, cut: 0, steps: [], opaque: true };
 }
 
 function lastOf(messages) {
@@ -37,7 +55,10 @@ function preview(m) {
   return plainText(m.text) || (m.files?.length ? `交付了 ${m.files.length} 个文件` : '');
 }
 
-export function snapshot({ chat, tail = 200 } = {}) {
+/**
+ * chat：要看哪个 bot 的聊天；trace：展开着过程的会话 id。
+ */
+export function snapshot({ chat, tail = 200, trace = [], screenOf = null } = {}) {
   fs.mkdirSync(dataDir(), { recursive: true });
   const st = load();
   const asks = pendingAsks(st);
@@ -118,13 +139,17 @@ export function snapshot({ chat, tail = 200 } = {}) {
       busy: Object.values(st.sessions).filter((s) => s.busy && !s.ended).length,
     },
   };
+  // 展开着的会话给完整过程；聊天里正在做的会话只给最近几步。
+  const active = (s) => Boolean(s && !s.ended && (s.busy || s.blocked));
+  out.traces = {};
+  for (const id of trace) if (active(st.sessions[id])) out.traces[id] = traceOf(st, st.sessions[id], { full: true, screenOf });
   if (chat) {
     const messages = readChat(chat, { tail });
     const root = roster().find((b) => b.id === chat);
     out.chat = {
       bot: chat,
       messages: messages.map((m) => (m.ticket && ticketById.has(m.ticket) ? { ...m, stage: ticketById.get(m.ticket).stage, stageText: ticketById.get(m.ticket).stageText } : m)),
-      sessions: Object.values(st.sessions).filter((s) => !s.ended && root && rootHome(st, s)?.bot === root.id && (s.busy || s.blocked)).map(sessionView),
+      sessions: Object.values(st.sessions).filter((s) => !s.ended && root && rootHome(st, s)?.bot === root.id && active(s)).map((s) => ({ ...sessionView(s), trace: out.traces[s.id] ?? traceOf(st, s, { full: false }) })),
     };
   }
   return out;

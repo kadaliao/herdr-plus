@@ -18,6 +18,12 @@ class FieldState {
 export class InputState extends FieldState {}
 export class TextareaState extends FieldState {}
 
+export class EditorState extends FieldState {
+  constructor(options) { super(options); this.options = options; this.released = false; }
+  release() { this.released = true; return true; }
+}
+
+export const Editor = { new: (state) => new El('editor', [state]) };
 export const Input = { new: (state) => new El('input', [state]) };
 export const Textarea = { new: (state) => new El('textarea', [state]) };
 export const TextView = { markdown: (id, source) => new El('markdown', [id, source]) };

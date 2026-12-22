@@ -1,7 +1,7 @@
 // 示例数据：由 scripts/make-demo.mjs 生成，只在 `herdr-app check` 检查这个 mod 时使用。
 export const DEMO = {
  "ok": true,
- "at": 1797775914057,
+ "at": 1797947628432,
  "data": "~/.config/herdr-app/.bots",
  "config": {
   "maxWorking": 4,
@@ -188,7 +188,7 @@ export const DEMO = {
    "asks": 0,
    "unread": 2,
    "last": {
-    "at": 1797775913860,
+    "at": 1797947628075,
     "text": "三家竞品的定价对比整理好了： Aster：免费版 + 每席 $8/月 Nimbus：只有团队版，$12/月起 Lumen：按用量计费 我们的定价落在中间，详细…",
     "kind": "report"
    }
@@ -344,9 +344,9 @@ export const DEMO = {
    ],
    "state": "working",
    "activity": {
-    "text": "运行 `python3 summarize.py threads.json`",
-    "steps": 2,
-    "since": 1797775913493
+    "text": "再统计一次",
+    "steps": 5,
+    "since": 1797947627264
    },
    "working": 1,
    "openTickets": 1,
@@ -410,14 +410,14 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797775913729,
+     "at": 1797947627708,
      "text": "整理三家竞品的定价对比"
     }
    ],
    "waiting": [],
    "results": [
     {
-     "at": 1797775913860,
+     "at": 1797947628075,
      "status": "done",
      "text": "三家竞品的定价对比整理好了：\n\n- **Aster**：免费版 + 每席 $8/月\n- **Nimbus**：只有团队版，$12/月起\n- **Lumen**：按用量计费\n\n我们的定价落在中间，详细对比见文件。",
      "files": [
@@ -427,6 +427,12 @@ export const DEMO = {
        "note": "一页对比"
       }
      ],
+     "run": {
+      "id": "s7-mxyrlgkp",
+      "steps": 3,
+      "from": 1797947627850,
+      "to": 1797947628073
+     },
      "bot": "quill",
      "ticket": "t6"
     }
@@ -434,8 +440,8 @@ export const DEMO = {
    "bots": [
     "quill"
    ],
-   "createdAt": 1797775913729,
-   "updatedAt": 1797775913860,
+   "createdAt": 1797947627708,
+   "updatedAt": 1797947628075,
    "finishedAt": null,
    "archived": false
   },
@@ -462,8 +468,8 @@ export const DEMO = {
    "waiting": [],
    "results": [],
    "bots": [],
-   "createdAt": 1797775913604,
-   "updatedAt": 1797775913604,
+   "createdAt": 1797947627569,
+   "updatedAt": 1797947627569,
    "finishedAt": null,
    "archived": false
   },
@@ -493,7 +499,7 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797775913275,
+     "at": 1797947626989,
      "text": "给 1.0 写一篇发布说明，先看看大家最近在讨论什么"
     }
    ],
@@ -503,8 +509,8 @@ export const DEMO = {
     "quill",
     "scout"
    ],
-   "createdAt": 1797775913275,
-   "updatedAt": 1797775913275,
+   "createdAt": 1797947626989,
+   "updatedAt": 1797947626989,
    "finishedAt": null,
    "archived": false
   },
@@ -535,7 +541,7 @@ export const DEMO = {
    },
    "asks": [
     {
-     "at": 1797775912716,
+     "at": 1797947626166,
      "text": "手机端首页的封面被裁掉了，修一下"
     }
    ],
@@ -548,8 +554,8 @@ export const DEMO = {
     "tester",
     "review"
    ],
-   "createdAt": 1797775912716,
-   "updatedAt": 1797775913143,
+   "createdAt": 1797947626166,
+   "updatedAt": 1797947626714,
    "finishedAt": null,
    "archived": false
   }
@@ -589,7 +595,7 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797775913860,
+     "at": 1797947628075,
      "status": "done",
      "text": "三家竞品的定价对比整理好了：\n\n- **Aster**：免费版 + 每席 $8/月\n- **Nimbus**：只有团队版，$12/月起\n- **Lumen**：按用量计费\n\n我们的定价落在中间，详细对比见文件。",
      "files": [
@@ -598,14 +604,20 @@ export const DEMO = {
        "name": "pricing-comparison.md",
        "note": "一页对比"
       }
-     ]
+     ],
+     "run": {
+      "id": "s7-mxyrlgkp",
+      "steps": 3,
+      "from": 1797947627850,
+      "to": 1797947628073
+     }
     }
    ],
-   "createdAt": 1797775913730,
-   "startedAt": 1797775913740,
-   "endedAt": 1797775913860,
+   "createdAt": 1797947627708,
+   "startedAt": 1797947627720,
+   "endedAt": 1797947628075,
    "endedBy": "worker",
-   "updatedAt": 1797775913860
+   "updatedAt": 1797947628075
   },
   {
    "id": "t5",
@@ -636,19 +648,19 @@ export const DEMO = {
     "turns": 1,
     "queued": 0,
     "activity": {
-     "text": "运行 `python3 summarize.py threads.json`",
-     "steps": 2,
-     "since": 1797775913493
+     "text": "再统计一次",
+     "steps": 5,
+     "since": 1797947627264
     },
     "started": true
    },
    "reason": "",
    "reports": [],
-   "createdAt": 1797775913406,
-   "startedAt": 1797775913417,
+   "createdAt": 1797947627159,
+   "startedAt": 1797947627173,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797775913493
+   "updatedAt": 1797947627264
   },
   {
    "id": "t4",
@@ -686,17 +698,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797775913454,
+     "at": 1797947627220,
      "status": "progress",
      "text": "已请 Scout 调研，等资料。",
      "files": []
     }
    ],
-   "createdAt": 1797775913275,
-   "startedAt": 1797775913286,
+   "createdAt": 1797947626989,
+   "startedAt": 1797947627004,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797775913454
+   "updatedAt": 1797947627220
   },
   {
    "id": "t3",
@@ -732,17 +744,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797775913143,
+     "at": 1797947626714,
      "status": "done",
      "text": "**批准。** `cover.css:42` 的 `object-fit: contain` 改动没有引入正确性或安全问题。",
      "files": []
     }
    ],
-   "createdAt": 1797775912889,
-   "startedAt": 1797775912899,
-   "endedAt": 1797775913143,
+   "createdAt": 1797947626412,
+   "startedAt": 1797947626423,
+   "endedAt": 1797947626714,
    "endedBy": "worker",
-   "updatedAt": 1797775913143
+   "updatedAt": 1797947626714
   },
   {
    "id": "t2",
@@ -778,17 +790,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797775913052,
+     "at": 1797947626604,
      "status": "question",
      "text": "等用户确认裁切方式后继续验证。",
      "files": []
     }
    ],
-   "createdAt": 1797775912840,
-   "startedAt": 1797775912850,
+   "createdAt": 1797947626345,
+   "startedAt": 1797947626360,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797775913052
+   "updatedAt": 1797947626604
   },
   {
    "id": "t1",
@@ -827,17 +839,17 @@ export const DEMO = {
    "reason": "",
    "reports": [
     {
-     "at": 1797775912937,
+     "at": 1797947626469,
      "status": "progress",
      "text": "已经改了 cover.css，请 Tester 和 Review 检查，等他们的结果。",
      "files": []
     }
    ],
-   "createdAt": 1797775912716,
-   "startedAt": 1797775912726,
+   "createdAt": 1797947626166,
+   "startedAt": 1797947626185,
    "endedAt": null,
    "endedBy": null,
-   "updatedAt": 1797775912937
+   "updatedAt": 1797947626469
   }
  ],
  "asks": [
@@ -854,7 +866,7 @@ export const DEMO = {
     "保留完整画面",
     "铺满首屏"
    ],
-   "at": 1797775913015
+   "at": 1797947626557
   }
  ],
  "projects": [
@@ -872,7 +884,7 @@ export const DEMO = {
    "scope": "team",
    "owner": "",
    "text": "用户喜欢简短的中文汇报，先说结论",
-   "at": 1797775913898,
+   "at": 1797947628185,
    "by": "user"
   },
   {
@@ -880,7 +892,7 @@ export const DEMO = {
    "scope": "squad",
    "owner": "dev",
    "text": "orbit-app 的测试用 pnpm test 跑",
-   "at": 1797775913936,
+   "at": 1797947628250,
    "by": "builder"
   }
  ],
@@ -889,19 +901,94 @@ export const DEMO = {
   "working": 3,
   "busy": 1
  },
+ "traces": {
+  "s6": {
+   "total": 5,
+   "cut": 0,
+   "steps": [
+    {
+     "id": "u1-0",
+     "kind": "think",
+     "at": 1797947627268,
+     "text": "先看论坛和社交平台上讨论最多的是什么，再按话题归类，每个话题留两三个链接。"
+    },
+    {
+     "id": "tool-2",
+     "kind": "tool",
+     "at": 1797947627321,
+     "icon": "web",
+     "text": "搜索网页：Orbit app 用户反馈 最近 30 天",
+     "detail": "Orbit app 用户反馈 最近 30 天",
+     "out": "找到 42 条结果",
+     "status": "ok",
+     "ms": 1
+    },
+    {
+     "id": "tool-5",
+     "kind": "tool",
+     "at": 1797947627375,
+     "icon": "web",
+     "text": "读网页 forum.example.com/orbit/latest",
+     "detail": "https://forum.example.com/orbit/latest",
+     "out": "最近 30 天的主题 118 个",
+     "status": "ok",
+     "ms": 0
+    },
+    {
+     "id": "u8-0",
+     "kind": "say",
+     "at": 1797947627375,
+     "text": "讨论集中在三个话题上：离线同步、快捷键、价格。接下来统计每个话题的热度。"
+    },
+    {
+     "id": "tool-9",
+     "kind": "tool",
+     "at": 1797947627420,
+     "icon": "terminal",
+     "text": "按话题统计帖子数",
+     "detail": "python3 count.py threads.json --by topic",
+     "out": "Traceback (most recent call last):\nFileNotFoundError: 'threads.json'",
+     "status": "error",
+     "ms": 0
+    },
+    {
+     "id": "tool-12",
+     "kind": "tool",
+     "at": 1797947627469,
+     "icon": "edit",
+     "text": "写 threads.json",
+     "detail": "/Users/demo/herdr-bots/scout/threads.json\n\n[\n  { \"topic\": \"离线同步\", \"posts\": 41 }\n]",
+     "out": "已写入",
+     "status": "ok",
+     "ms": 0
+    },
+    {
+     "id": "tool-15",
+     "kind": "tool",
+     "at": 1797947627521,
+     "icon": "terminal",
+     "text": "再统计一次",
+     "detail": "python3 count.py threads.json --by topic",
+     "out": "",
+     "status": "run",
+     "ms": null
+    }
+   ]
+  }
+ },
  "chat": {
   "bot": "atlas",
   "messages": [
    {
     "id": "m1",
-    "at": 1797775912319,
+    "at": 1797947625665,
     "kind": "topic",
     "session": "s1",
     "project": "p1"
    },
    {
     "id": "m2",
-    "at": 1797775912319,
+    "at": 1797947625666,
     "kind": "user",
     "text": "手机端首页的封面被裁掉了，修一下",
     "session": "s1",
@@ -910,7 +997,7 @@ export const DEMO = {
    },
    {
     "id": "m4",
-    "at": 1797775912717,
+    "at": 1797947626166,
     "kind": "delegate",
     "from": "atlas",
     "to": "builder",
@@ -922,7 +1009,7 @@ export const DEMO = {
    },
    {
     "id": "m5",
-    "at": 1797775912763,
+    "at": 1797947626245,
     "kind": "reply",
     "from": "atlas",
     "text": "Builder 在看了，修好后它会直接告诉你。",
@@ -931,7 +1018,7 @@ export const DEMO = {
    },
    {
     "id": "m7",
-    "at": 1797775912840,
+    "at": 1797947626345,
     "kind": "delegate",
     "from": "builder",
     "to": "tester",
@@ -943,7 +1030,7 @@ export const DEMO = {
    },
    {
     "id": "m9",
-    "at": 1797775912889,
+    "at": 1797947626412,
     "kind": "delegate",
     "from": "builder",
     "to": "review",
@@ -955,7 +1042,7 @@ export const DEMO = {
    },
    {
     "id": "m10",
-    "at": 1797775913015,
+    "at": 1797947626557,
     "kind": "ask",
     "from": "tester",
     "ask": "a1",
@@ -971,7 +1058,7 @@ export const DEMO = {
    },
    {
     "id": "m12",
-    "at": 1797775913143,
+    "at": 1797947626714,
     "kind": "report",
     "quiet": true,
     "from": "review",
@@ -986,7 +1073,7 @@ export const DEMO = {
    },
    {
     "id": "m13",
-    "at": 1797775913189,
+    "at": 1797947626768,
     "kind": "user",
     "text": "给 1.0 写一篇发布说明，先看看大家最近在讨论什么",
     "session": "s1",
@@ -995,7 +1082,7 @@ export const DEMO = {
    },
    {
     "id": "m15",
-    "at": 1797775913275,
+    "at": 1797947626989,
     "kind": "delegate",
     "from": "atlas",
     "to": "quill",
@@ -1007,7 +1094,7 @@ export const DEMO = {
    },
    {
     "id": "m16",
-    "at": 1797775913328,
+    "at": 1797947627056,
     "kind": "reply",
     "from": "atlas",
     "text": "交给内容工作室了，Quill 会带着 Scout 的调研来写。",
@@ -1016,7 +1103,7 @@ export const DEMO = {
    },
    {
     "id": "m18",
-    "at": 1797775913406,
+    "at": 1797947627159,
     "kind": "delegate",
     "from": "quill",
     "to": "scout",
@@ -1028,7 +1115,7 @@ export const DEMO = {
    },
    {
     "id": "m19",
-    "at": 1797775913644,
+    "at": 1797947627614,
     "kind": "user",
     "text": "整理三家竞品的定价对比",
     "session": "s1",
@@ -1037,7 +1124,7 @@ export const DEMO = {
    },
    {
     "id": "m21",
-    "at": 1797775913730,
+    "at": 1797947627708,
     "kind": "delegate",
     "from": "atlas",
     "to": "quill",
@@ -1049,7 +1136,7 @@ export const DEMO = {
    },
    {
     "id": "m22",
-    "at": 1797775913780,
+    "at": 1797947627794,
     "kind": "reply",
     "from": "atlas",
     "text": "Quill 在整理了。",
@@ -1058,7 +1145,7 @@ export const DEMO = {
    },
    {
     "id": "m23",
-    "at": 1797775913860,
+    "at": 1797947628075,
     "kind": "report",
     "from": "quill",
     "ticket": "t6",
@@ -1073,6 +1160,12 @@ export const DEMO = {
      }
     ],
     "session": "s1",
+    "run": {
+     "id": "s7-mxyrlgkp",
+     "steps": 3,
+     "from": 1797947627850,
+     "to": 1797947628073
+    },
     "stage": "done",
     "stageText": "已完成"
    }
@@ -1094,11 +1187,127 @@ export const DEMO = {
     "turns": 1,
     "queued": 0,
     "activity": {
-     "text": "运行 `python3 summarize.py threads.json`",
-     "steps": 2,
-     "since": 1797775913493
+     "text": "再统计一次",
+     "steps": 5,
+     "since": 1797947627264
     },
-    "started": true
+    "started": true,
+    "trace": {
+     "total": 5,
+     "cut": 0,
+     "steps": [
+      {
+       "id": "u1-0",
+       "kind": "think",
+       "at": 1797947627268,
+       "text": "先看论坛和社交平台上讨论最多的是什么，再按话题归类，每个话题留两三个链接。"
+      },
+      {
+       "id": "tool-2",
+       "kind": "tool",
+       "at": 1797947627321,
+       "icon": "web",
+       "text": "搜索网页：Orbit app 用户反馈 最近 30 天",
+       "detail": "Orbit app 用户反馈 最近 30 天",
+       "out": "找到 42 条结果",
+       "status": "ok",
+       "ms": 1
+      },
+      {
+       "id": "tool-5",
+       "kind": "tool",
+       "at": 1797947627375,
+       "icon": "web",
+       "text": "读网页 forum.example.com/orbit/latest",
+       "detail": "https://forum.example.com/orbit/latest",
+       "out": "最近 30 天的主题 118 个",
+       "status": "ok",
+       "ms": 0
+      },
+      {
+       "id": "u8-0",
+       "kind": "say",
+       "at": 1797947627375,
+       "text": "讨论集中在三个话题上：离线同步、快捷键、价格。接下来统计每个话题的热度。"
+      },
+      {
+       "id": "tool-9",
+       "kind": "tool",
+       "at": 1797947627420,
+       "icon": "terminal",
+       "text": "按话题统计帖子数",
+       "detail": "python3 count.py threads.json --by topic",
+       "out": "Traceback (most recent call last):\nFileNotFoundError: 'threads.json'",
+       "status": "error",
+       "ms": 0
+      },
+      {
+       "id": "tool-12",
+       "kind": "tool",
+       "at": 1797947627469,
+       "icon": "edit",
+       "text": "写 threads.json",
+       "detail": "/Users/demo/herdr-bots/scout/threads.json\n\n[\n  { \"topic\": \"离线同步\", \"posts\": 41 }\n]",
+       "out": "已写入",
+       "status": "ok",
+       "ms": 0
+      },
+      {
+       "id": "tool-15",
+       "kind": "tool",
+       "at": 1797947627521,
+       "icon": "terminal",
+       "text": "再统计一次",
+       "detail": "python3 count.py threads.json --by topic",
+       "out": "",
+       "status": "run",
+       "ms": null
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "run": {
+  "id": "s7-mxyrlgkp",
+  "session": "s7",
+  "from": 1797947627850,
+  "to": 1797947628073,
+  "total": 3,
+  "cut": 0,
+  "steps": [
+   {
+    "id": "tool-17",
+    "kind": "tool",
+    "at": 1797947627916,
+    "icon": "web",
+    "text": "读网页 aster.example.com/pricing",
+    "detail": "https://aster.example.com/pricing",
+    "out": "免费版；专业版每席 $8/月",
+    "status": "ok",
+    "ms": 0
+   },
+   {
+    "id": "tool-20",
+    "kind": "tool",
+    "at": 1797947627962,
+    "icon": "edit",
+    "text": "写 pricing-comparison.md",
+    "detail": "/Users/demo/orbit-app/docs/pricing-comparison.md\n\n# 三家竞品的定价对比",
+    "out": "已写入",
+    "status": "ok",
+    "ms": 0
+   },
+   {
+    "id": "tool-23",
+    "kind": "tool",
+    "at": 1797947628020,
+    "icon": "file",
+    "text": "交付文件 pricing-comparison.md",
+    "detail": "hb present /Users/demo/orbit-app/docs/pricing-comparison.md --note \"一页对比\"",
+    "out": "已登记 1 个文件",
+    "status": "ok",
+    "ms": 0
    }
   ]
  }

@@ -44,6 +44,15 @@ siblings.splice(siblings.indexOf(panel.node) + 1, 0, {
   id: 'bots-panel', type: 'block', size: { px: 420 }, min: 320, max: 1200, padding: [1, 0], content: { mod: 'bots' },
 });
 
+// 3. 现有的 bots 布局里把 Files / Changes 换成了别的 mod（比如 herdr-mods 的 explorer），重新生成时保留。
+if (fs.existsSync(target)) {
+  const current = JSON.parse(fs.readFileSync(target, 'utf8'));
+  for (const id of ['files', 'changes']) {
+    const block = find(layout, id)?.node, content = find(current, id)?.node.content;
+    if (block && content?.mod && content.mod !== block.content.mod && fs.existsSync(path.join(home, 'mods', content.mod))) block.content = content;
+  }
+}
+
 layout.title = 'Herdr + Bots';
 fs.writeFileSync(target, `${JSON.stringify(layout, null, 2)}\n`);
 console.log(`wrote ${target}`);

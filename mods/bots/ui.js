@@ -1,5 +1,5 @@
 // 面板里各个视图共用的小组件和格式化函数。
-import { div, svg } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 
 export const ICON = (name) => `mods/bots/icons/${name}.svg`;
@@ -50,14 +50,19 @@ export const clip = (text, max) => {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
 };
 
-/** bot 头像：带首字母的圆角方块，右下角是状态点。 */
+/**
+ * bot 头像：带首字母的圆角方块，右下角是状态点。
+ * avatars/<id>.png 盖在方块上面；图不存在时什么都不画，露出首字母。
+ */
 export function avatar(bot, size, state, t) {
   const letter = (bot?.name ?? "?").trim()[0]?.toUpperCase() ?? "?";
   const dot = Math.max(8, Math.round(size * 0.32));
   const mark = (color) => div().absolute().right(-2).bottom(-2).w(dot).h(dot).rounded_full().bg(color).border(2).border_color(t.chrome);
+  const radius = Math.round(size * 0.3);
   return div().relative().flex_none().w(size).h(size)
-    .child(div().size_full().rounded(Math.round(size * 0.3)).bg(bot?.color ?? t.muted).flex().items_center().justify_center()
+    .child(div().size_full().rounded(radius).bg(bot?.color ?? t.muted).flex().items_center().justify_center()
       .text_color("#ffffff").text_size(Math.round(size * 0.46)).font_semibold().child(letter))
+    .when(Boolean(bot?.id), (el) => el.child(image(`mods/bots/avatars/${bot.id}.png`).absolute().top(0).left(0).size_full().rounded(radius)))
     .when(state === "working", (el) => el.child(mark(t.working).loop("opacity", { from: 0.35, to: 1, period: 1300 })))
     .when(state === "blocked", (el) => el.child(mark(t.blocked)));
 }

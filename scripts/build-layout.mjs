@@ -45,7 +45,8 @@ siblings.splice(siblings.indexOf(panel.node) + 1, 0, {
 });
 
 // 3. 现有的 bots 布局里换上或加上的别的 mod，只要还装着，重新生成时就保留：
-//    Files / Changes 面板（比如 herdr-mods 的 explorer），和标签栏那一行里多出来的块（比如 status-bar）。
+//    Files / Changes 面板（比如 herdr-mods 的 explorer），标签栏那一行里多出来的块（比如 status-bar），
+//    和浮动块（比如 auto-name）。
 if (fs.existsSync(target)) {
   const current = JSON.parse(fs.readFileSync(target, 'utf8'));
   const installed = (content) => Boolean(content?.mod) && fs.existsSync(path.join(home, 'mods', content.mod));
@@ -56,6 +57,9 @@ if (fs.existsSync(target)) {
   for (const extra of find(current, 'tabs-row')?.node.children ?? []) {
     if (!find(layout, extra.id) && installed(extra.content)) row.children.push(extra);
   }
+  const floating = layout.floating ?? [];
+  const extras = (current.floating ?? []).filter((block) => !floating.some((own) => own.id === block.id) && installed(block.content));
+  if (extras.length) layout.floating = [...floating, ...extras];
 }
 
 layout.title = 'Herdr + Bots';
